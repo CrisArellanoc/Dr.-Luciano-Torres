@@ -48,7 +48,7 @@ const avatar = (patient, extra = '') => `<span class="avatar tone-${patient.name
 const option = (value, label, selected) => `<option value="${escapeHtml(value)}" ${String(value) === String(selected) ? 'selected' : ''}>${escapeHtml(label)}</option>`
 const iconButton = (action, glyph, label) => `<button type="button" class="icon-button" data-action="${action}" aria-label="${label}" title="${label}">${icon(glyph, 17)}</button>`
 const button = (action, label, glyph, style = 'primary', id = '') => `<button type="button" class="button ${style}" data-action="${action}" ${id ? `data-id="${escapeHtml(id)}"` : ''}>${glyph ? icon(glyph, 19) : ''}${label}</button>`
-const brand = () => `<img class="brand-logo" src="assets/logo.png" alt="" width="48" height="48"><span><strong>Dr. Luciano Torres</strong><small>Consultorio médico</small></span>`
+const brand = () => `<img class="brand-logo" src="assets/logo.png" alt="" width="48" height="48"><span><strong>Dr. Luciano Torres</strong><small>Traumatología y ortopedia · Cirugía de mano</small></span>`
 
 function route() {
   const [, id] = location.hash.slice(1).split('/')
@@ -73,29 +73,29 @@ function render() {
   const current = page === 'agenda' ? 'Agenda' : 'Pacientes'
   document.title = `${patient ? patient.name : current} · Dr. Luciano Torres`
   shell.innerHTML = `
-    <aside class="sidebar">
+    <header class="masthead">
       <a href="#agenda" class="brand" aria-label="Dr. Luciano Torres. Ir a la agenda">${brand()}</a>
       <nav aria-label="Navegación principal">
         <a href="#agenda" ${page === 'agenda' ? 'aria-current="page"' : ''}>${icon('calendar')}<span>Agenda</span></a>
         <a href="#pacientes" ${page === 'patients' ? 'aria-current="page"' : ''}>${icon('users')}<span>Pacientes</span></a>
       </nav>
-      <div class="sidebar-footer">
+      <div class="account">
+        <span class="mode-tag">${mode === 'demo' ? '<i></i>Demostración' : icon('lock', 14) + 'Sesión privada'}</span>
         <span class="doctor-avatar" aria-hidden="true">LT</span>
-        <span class="doctor-name"><strong>Luciano Torres</strong><small>Médico</small></span>
         ${mode === 'private' ? iconButton('logout', 'logout', 'Cerrar sesión') : ''}
       </div>
-    </aside>
+    </header>
     <div class="workspace">
-      <header class="topbar">
-        <div class="breadcrumb">${icon(page === 'agenda' ? 'calendar' : 'users', 17)}<span>${current}</span>${patient ? '<span class="crumb-divider">/</span><span>' + escapeHtml(patient.name) + '</span>' : ''}</div>
-        <span class="mode-tag">${mode === 'demo' ? '<i></i>Demostración' : icon('lock', 14) + 'Sesión privada'}</span>
-      </header>
       <main id="main" tabindex="-1">${page === 'agenda' ? agenda() : patient ? profile(patient) : directory()}</main>
     </div>`
 }
 
-function stat(label, count, glyph, tone) {
-  return `<div class="metric card"><span class="metric-icon ${tone}">${icon(glyph, 22)}</span><div><p>${label}</p><strong>${count}</strong></div></div>`
+function statusFilters(appointments) {
+  const labels = { all: 'Todas', confirmed: 'Confirmadas', pending: 'Pendientes', completed: 'Completadas', cancelled: 'Canceladas' }
+  return Object.entries(labels).map(([status, label]) => {
+    const count = appointments.filter((item) => status === 'all' || item.status === status).length
+    return `<button type="button" data-action="filter" data-id="${status}" aria-pressed="${filter === status}">${label} <b>${count}</b></button>`
+  }).join('')
 }
 
 function agenda() {
@@ -104,35 +104,24 @@ function agenda() {
   const next = data.appointments.filter((item) => M.active(item) && item.date + endTime(item) > M.today() + M.clock()).sort(M.order)[0]
   return `
     <section class="hero" aria-labelledby="agenda-title">
-      <div class="hero-art" aria-hidden="true"><span></span><i></i><i></i><i></i><i></i></div>
+      <div class="hero-art" aria-hidden="true"><img src="assets/mano.webp" alt=""></div>
       <div class="hero-content">
         <p class="hero-date">${icon('calendar', 17)}${longDate(M.today())}</p>
-        <h1 id="agenda-title">Agenda de consultas</h1>
-        <p>Organiza tus citas y consulta el historial de tus pacientes.</p>
+        <h1 id="agenda-title">Agenda <em>médica</em></h1>
+        ${button('new-appointment', 'Nueva cita', 'plus')}
       </div>
-      ${button('new-appointment', 'Nueva cita', 'plus')}
     </section>
-    <div class="metrics" aria-label="Resumen del día seleccionado">
-      ${stat('Citas del día', appointments.filter((item) => item.status !== 'cancelled').length, 'calendar', 'blue')}
-      ${stat('Por confirmar', appointments.filter((item) => item.status === 'pending').length, 'clock', 'amber')}
-      ${stat('Completadas', appointments.filter((item) => item.status === 'completed').length, 'check', 'green')}
-    </div>
     <div class="agenda-grid">
       <section class="card agenda-card" aria-labelledby="day-title">
         <header class="card-heading">
-          <div><h2 id="day-title">Agenda del día</h2><p>${longDate(day)}</p></div>
+          <h2 id="day-title">${longDate(day)}</h2>
           <div class="date-actions">
             ${iconButton('prev-day', 'left', 'Día anterior')}
             ${button('today', 'Hoy', '', 'secondary')}
             ${iconButton('next-day', 'right', 'Día siguiente')}
           </div>
         </header>
-        <div class="table-tools"><span>${displayed.length} ${displayed.length === 1 ? 'cita' : 'citas'}</span>
-          <select id="filter" aria-label="Filtrar por estado">
-            ${option('all', 'Todos los estados', filter)}
-            ${Object.entries(M.states).map(([key, label]) => option(key, label, filter)).join('')}
-          </select>
-        </div>
+        <div class="filters" role="group" aria-label="Filtrar citas por estado">${statusFilters(appointments)}</div>
         ${displayed.length ? `<div class="appointment-list">${displayed.map(appointmentRow).join('')}</div>`
           : empty('calendar', appointments.length ? 'Sin citas con este estado' : 'No hay citas para este día', appointments.length ? 'Elige otro estado para ver más citas.' : 'Selecciona otra fecha o agenda una cita.') }
       </section>
@@ -483,6 +472,11 @@ document.addEventListener('click', async (event) => {
     case 'open-profile':
     case 'close': dialog.close(); break
     case 'today': chooseDay(M.today()); break
+    case 'filter':
+      filter = id
+      refresh()
+      shell.querySelector('.filters [aria-pressed="true"]').focus()
+      break
     case 'pick-day': chooseDay(id); break
     case 'prev-day': chooseDay(M.addDays(day, -1)); break
     case 'next-day': chooseDay(M.addDays(day, 1)); break
@@ -517,12 +511,6 @@ document.addEventListener('click', async (event) => {
   }
 })
 
-document.addEventListener('change', (event) => {
-  if (event.target.id !== 'filter') return
-  filter = event.target.value
-  refresh()
-  document.querySelector('#filter').focus()
-})
 document.addEventListener('input', (event) => {
   if (event.target.id !== 'patient-search') return
   search = event.target.value
