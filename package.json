@@ -1,0 +1,11 @@
+{
+  "name": "consultorio-luciano-torres",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agenda y expedientes de un consultorio individual",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node server.js",
+    "demo": "node server.js --demo"
+  }
+}
