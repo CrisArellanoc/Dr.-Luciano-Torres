@@ -12,6 +12,7 @@
     consultorio: 'Consultorio San Francisco del Rincón',
     medimac: 'Medimac Guanajuato',
     aranda: 'Hospital Aranda de la Parra · Puerto Interior',
+    ug: 'Red Médica UG',
   }
   const sexes = ['Femenino', 'Masculino', 'Intersexual', 'Otro']
   const hands = ['Derecha', 'Izquierda', 'Ambas']
@@ -33,6 +34,12 @@
   const active = (appointment) => appointment.status === 'pending' || appointment.status === 'confirmed'
   const started = (appointment, now = new Date()) => appointment.date + appointment.time <= today(now) + clock(now)
   const fold = (value) => value.trim().normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
+
+  function surgeryReason(reason) {
+    const text = fold(reason)
+    if (/\b(sin|no requiere|descartar|valoracion|evaluacion|seguimiento|revision|control|post?|previa|consulta|preoperatori[oa]|posoperatori[oa]|postoperatori[oa])\b/.test(text)) return false
+    return /\b(cirugias?|intervencion quirurgica|procedimiento quirurgico|operacion)\b/.test(text)
+  }
 
   class ValidationError extends Error {}
 
@@ -78,6 +85,10 @@
         sex: optional('sex', 'Sexo', 30),
         hand: optional('hand', 'Mano dominante', 20),
         occupation: optional('occupation', 'Ocupación', 120),
+        worker: optional('worker', 'Nombre del trabajador', 80),
+        employee: optional('employee', 'Número de empleado', 25),
+        city: optional('city', 'Ciudad', 40),
+        region: optional('region', 'Estado', 25),
         health: optional('health', 'Estado de salud', 1500),
         allergies: optional('allergies', 'Alergias', 1000),
         medication: optional('medication', 'Medicamentos actuales', 1500),
@@ -151,6 +162,10 @@
         id: existing?.id ?? id, patientId, date, time, duration, site, status: command.status,
         reason: field(command.reason, 'Motivo', 160, true), note: existing?.note ?? '',
       }
+      const surgical = command.surgery === undefined ? surgeryReason(appointment.reason) : command.surgery === 'yes'
+      appointment.surgical = surgical
+      appointment.hospital = surgical ? field(command.hospital ?? existing?.hospital ?? '', 'Hospital', 130) : ''
+      appointment.preop = surgical ? field(command.preop ?? existing?.preop ?? '', 'Diagnóstico preoperatorio', 150) : ''
       const start = minutes(time)
       const conflict = state.appointments.some((item) => {
         const otherStart = minutes(item.time)
@@ -199,7 +214,7 @@
     return { patients, appointments }
   }
 
-  const model = { sites, sexes, hands, age, states, durations, emptyState, calendarDate, dateKey, addDays, today, clock, minutes, timeAt, order, active, started, fold, ValidationError, apply, demo }
+  const model = { sites, sexes, hands, age, states, durations, emptyState, calendarDate, dateKey, addDays, today, clock, minutes, timeAt, order, active, started, fold, surgeryReason, ValidationError, apply, demo }
   if (typeof module === 'object' && module.exports) module.exports = model
   else globalThis.Clinic = model
 })()

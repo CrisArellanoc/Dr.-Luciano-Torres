@@ -183,6 +183,14 @@ h2 { font-size: 28px; }
 .short-site { display: none; }
 .visit .location { margin-left: -2px; }
 .visit-summary { margin-bottom: 18px; }
+.ug-patient { margin-bottom: 16px; color: var(--primary); }
+.ug-patient summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
+.ug-settings, .ug-download { padding: 14px; background: var(--mist); border-left: 3px solid #78a5aa; margin-block: 16px; color: var(--primary); font-size: 14px; }
+.ug-settings > label { display: flex; align-items: center; gap: 9px; cursor: pointer; font-weight: 600; }
+.ug-settings input[type=checkbox] { accent-color: var(--primary); flex: none; width: 16px; height: 16px; }
+.ug-fields { margin-top: 14px; }
+.ug-fields p, .ug-download p { font-size: 13px; line-height: 1.4; margin-top: 8px; }
+.ug-download .button { white-space: normal; padding-block: 9px; }
 .detail-person small { display: block; color: var(--muted); margin-top: 3px; }
 .form-section { margin: 5px 0 14px; border-top: 1px solid var(--line); padding-top: 16px; font: 24px var(--serif); }
 dialog:has([data-kind=patient]) { width: min(650px, calc(100% - 26px)); }

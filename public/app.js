@@ -392,7 +392,10 @@ function profile(patient) {
         <div class="details-body">
           <div class="contact">${icon('phone', 19)}<div><small>Teléfono</small><strong>${escapeHtml(patient.phone || 'Sin registrar')}</strong></div></div>
           <div class="contact">${icon('mail', 19)}<div><small>Correo</small><strong>${escapeHtml(patient.email || 'Sin registrar')}</strong></div></div>
-          <dl class="personal-facts">${fact('Fecha de nacimiento', patient.birth ? dated(patient.birth) : '')}${fact('Ocupación', patient.occupation)}</dl>
+          <dl class="personal-facts">${fact('Fecha de nacimiento', patient.birth ? dated(patient.birth) : '')}${fact('Ocupación', patient.occupation)}
+            ${patient.city || patient.region ? fact('Ciudad y estado', [patient.city, patient.region].filter(Boolean).join(', ')) : ''}
+            ${patient.worker || patient.employee ? fact('Trabajador · Red Médica UG', patient.worker) + fact('Número de empleado', patient.employee) : ''}
+          </dl>
         </div>
       </section>
     </div></div>`
@@ -460,6 +463,14 @@ function patientForm(patient, forAppointment = false, time = '') {
       ${input('Ocupación', 'occupation', patient?.occupation, 'maxlength="120"')}
     </div>
     <div class="form-grid">${input('Teléfono', 'phone', patient?.phone, 'type="tel" maxlength="40"')}${input('Correo electrónico', 'email', patient?.email, 'type="email" maxlength="160"')}</div>
+    <details class="ug-patient"><summary>Datos de Red Médica UG</summary>
+      <div class="form-grid">
+        ${input('Nombre del trabajador', 'worker', patient?.worker, 'maxlength="80"')}
+        ${input('Número de empleado', 'employee', patient?.employee, 'maxlength="25"')}
+        ${input('Ciudad', 'city', patient?.city, 'maxlength="40"')}
+        ${input('Estado', 'region', patient?.region, 'maxlength="25"')}
+      </div>
+    </details>
     <h3 class="form-section">Resumen clínico</h3>
     ${notesField('Estado de salud', 'health', patient?.health, 1500, 'Situación actual, síntomas y evolución')}
     <div class="form-grid">
@@ -487,6 +498,7 @@ function appointmentForm(existing, patientId, slot) {
   const date = existing?.date || (route().page === 'agenda' ? day : M.today())
   const site = existing ? existing.site : route().page === 'agenda' ? siteFilter : ''
   const duration = existing?.duration || slot?.duration || 30
+  const surgical = existing && isSurgery(existing)
   openDialog(existing ? 'Editar cita' : 'Nueva cita', form('appointment', existing?.id, `
     ${existing ? `<input type="hidden" name="patientId" value="${escapeHtml(patient.id)}"><div class="field"><span>Paciente</span><p class="static-field">${escapeHtml(patient.name)}</p></div>`
       : `<label class="field"><span>Paciente</span><select name="patientId" required autofocus>${option('', 'Selecciona un paciente', selected)}
@@ -499,7 +511,64 @@ function appointmentForm(existing, patientId, slot) {
       <label class="field"><span>Estado</span><select name="status">${(existing && !M.active(existing) ? [existing.status] : ['pending', 'confirmed']).map((key) => option(key, M.states[key], existing?.status || 'pending')).join('')}</select></label>
     </div>
     ${input('Motivo de la consulta', 'reason', existing?.reason, 'required maxlength="160" placeholder="Por ejemplo, consulta de seguimiento"')}
+    <div class="ug-settings">
+      <label><input type="checkbox" name="surgery" value="yes" ${surgical ? 'checked' : ''}> Generar PDF de cirugía y egreso · Red Médica UG</label>
+      <div class="ug-fields" ${surgical ? '' : 'hidden'}>
+        ${input('Hospital de la cirugía', 'hospital', existing?.hospital, 'maxlength="130" placeholder="Hospital donde se realizará"')}
+        ${input('Diagnóstico preoperatorio', 'preop', existing?.preop, 'maxlength="150"')}
+        <p>Al guardar se llenará el formato editable con los datos del paciente, la fecha, la hora y la duración de la cita.</p>
+      </div>
+    </div>
   `, existing ? 'Guardar cambios' : 'Agendar cita'))
+}
+
+function isSurgery(item) {
+  return item.status !== 'cancelled' && (item.surgical ?? M.surgeryReason(item.reason))
+}
+
+let pdfUrl
+function releasePDF() {
+  if (pdfUrl) URL.revokeObjectURL(pdfUrl)
+  pdfUrl = null
+}
+
+async function preparePDF(item, panel) {
+  const patient = person(item.patientId)
+  if (!globalThis.ugTemplate) {
+    panel.innerHTML = `<label class="field"><span>Selecciona el formato editable de cirugía y egreso en blanco de Red Médica UG</span>
+      <input type="file" accept="application/pdf,.pdf"></label><p role="alert"></p>`
+    panel.querySelector('input').onchange = async ({ target }) => {
+      const file = target.files[0]
+      if (!file) return
+      try {
+        const bytes = await file.arrayBuffer()
+        const pdf = await PDFLib.PDFDocument.load(bytes)
+        const fields = pdf.getForm().getFields()
+        if (pdf.getPageCount() !== 2 || fields.length !== 72 || !fields.some(f => f.getName() === 'Cirugia_programada')
+            || fields.some(f => f.getText?.() || f.getSelected?.() || f.isChecked?.())) {
+          throw new Error()
+        }
+        if (!panel.isConnected || !dialog.open) return
+        globalThis.ugTemplate = bytes
+        preparePDF(item, panel)
+      } catch {
+        panel.querySelector('p').textContent = 'Selecciona la plantilla original de dos páginas, editable y sin datos.'
+      }
+    }
+    return
+  }
+  try {
+    const { bytes, review } = await surgeryPDF(patient, item, doctor)
+    if (!panel.isConnected || !dialog.open) return
+    releasePDF()
+    pdfUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
+    const fields = review.map((key) => key.replaceAll('_', ' ')).join(', ')
+    panel.innerHTML = `<a class="button primary" href="${pdfUrl}" download="Cirugia-UG-${item.date}-${item.time.replace(':', '')}.pdf">${icon('file', 17)} Descargar PDF de cirugía y egreso</a>
+      <p>Red Médica UG · Dos páginas editables. Revisa el formato antes de firmar.</p>
+      ${fields ? `<p class="form-error">Completa en el PDF los campos que exceden el espacio o usan caracteres incompatibles: ${escapeHtml(fields)}.</p>` : ''}`
+  } catch {
+    if (panel.isConnected) panel.innerHTML = `<p>No se pudo generar el PDF. La cita está guardada.</p>${button('appointment','Reintentar','file','secondary',item.id)}`
+  }
 }
 
 function appointmentDetail(item) {
@@ -513,12 +582,14 @@ function appointmentDetail(item) {
     <div class="detail-line">${icon('location', 19)}<span>${locationName(item)}</span></div>
     <div class="detail-text"><h3>Motivo de la consulta</h3><p>${escapeHtml(item.reason)}</p></div>
     ${consultationNotes(item)}
+    ${isSurgery(item) ? '<div class="ug-download" role="status">Preparando el PDF de Red Médica UG…</div>' : ''}
     ${canEdit ? `<div class="dialog-actions detail-actions">
       ${button('cancel-appointment', 'Cancelar cita', '', 'danger', item.id)}
       ${button('edit-appointment', 'Editar', 'edit', 'secondary', item.id)}
       ${item.status === 'pending' ? button('confirm-appointment', 'Confirmar', '', 'secondary', item.id) : ''}
       ${M.started(item) ? button('complete-appointment', 'Completar', '', 'primary', item.id) : ''}
     </div><p class="form-error" role="alert" hidden></p>` : `<div class="dialog-actions">${button('edit-appointment','Editar cita','edit','secondary', item.id)}</div>`}`)
+  if (isSurgery(item)) preparePDF(item, dialog.querySelector('.ug-download'))
 }
 
 function changeStatus(item, status) {
@@ -639,6 +710,7 @@ document.addEventListener('submit', async (event) => {
   if (submit.disabled) return
   const insideDialog = dialog.contains(element)
   const values = Object.fromEntries(new FormData(element))
+  if (kind === 'appointment' && !values.surgery) values.surgery = 'no'
   submit.disabled = true
   if (insideDialog) dialogSaving = true
   try {
@@ -666,7 +738,11 @@ document.addEventListener('submit', async (event) => {
       else if (!element.dataset.id) go('#pacientes/' + encodeURIComponent(id))
       showToast('Ficha guardada')
     }
-    if (kind === 'appointment') showToast(element.dataset.id ? 'Cita actualizada' : 'Cita agendada')
+    if (kind === 'appointment') {
+      const saved = data.appointments.find((entry) => entry.id === id)
+      if (isSurgery(saved)) appointmentDetail(saved)
+      showToast(element.dataset.id ? 'Cita actualizada' : 'Cita agendada')
+    }
     if (kind === 'status') showToast(values.status === 'cancelled' ? 'Cita cancelada' : 'Consulta registrada')
   } catch (error) {
     showError(element, error)
@@ -777,6 +853,14 @@ document.addEventListener('change', (event) => {
   shell.querySelector('#compact-filter').focus()
 })
 document.addEventListener('input', (event) => {
+  const field = event.target
+  if (field.form?.dataset.kind === 'appointment' && ['reason', 'surgery'].includes(field.name)) {
+    const checkbox = field.form.elements.surgery
+    if (field.name === 'reason' && !checkbox.dataset.manual) checkbox.checked = M.surgeryReason(field.value)
+    if (field.name === 'surgery') checkbox.dataset.manual = 'true'
+    field.form.querySelector('.ug-fields').hidden = !checkbox.checked
+    return
+  }
   if (event.target.id !== 'patient-search') return
   search = event.target.value
   renderDirectory()
@@ -784,6 +868,7 @@ document.addEventListener('input', (event) => {
 dialog.addEventListener('cancel', (event) => { if (dialogSaving) event.preventDefault() })
 dialog.addEventListener('close', () => {
   if (dialog.open) return
+  releasePDF()
   if (returnFocus?.isConnected) returnFocus.focus()
   else document.querySelector('#main')?.focus()
 })
