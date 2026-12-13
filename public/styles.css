@@ -500,6 +500,12 @@ dialog::backdrop { background: #19343468; }
 .field textarea { resize: vertical; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 11px; }
 .dialog-hint { color: var(--muted); line-height: 1.5; }
+.running-surgery { display: flex; flex-wrap: wrap; width: 100%; align-items: center; justify-content: center; gap: 8px; background: var(--primary); color: white; border: 0; padding: 12px; font-size: 14px; }
+.running-surgery:hover { background: var(--primary-hover); }
+.surgery-record { display: grid; gap: 5px; padding: 14px; margin-block: 12px; background: var(--mist); color: var(--primary); border-left: 3px solid #78a5aa; font-size: 14px; }
+.surgery-record, .running-surgery { font-variant-numeric: tabular-nums; }
+.surgery-record strong { font-size: 16px; }
+.appointment-time small { overflow-wrap: anywhere; }
 .dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 7px; margin-top: 17px; }
 .form-error { margin-top: 12px; color: #8d3436; font-size: 13px; font-weight: 650; }
 .detail-person { display: flex; gap: 11px; align-items: center; padding: 12px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 12px; background: #f3f1eb; }

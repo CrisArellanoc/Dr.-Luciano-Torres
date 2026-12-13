@@ -124,11 +124,32 @@
 
     const existing = state.appointments.find((item) => item.id === command.id)
     const closed = existing && !active(existing)
-    if ((command.id && !existing) || (closed && (command.kind !== 'appointment' || command.status !== existing.status))) {
+    const editingNotes = command.kind === 'surgery-notes' && existing?.endedAt
+    if ((command.id && !existing) || (closed && !editingNotes && (command.kind !== 'appointment' || command.status !== existing.status))) {
       throw new ValidationError('Esta cita ya no se puede modificar.')
     }
+    if (existing?.startedAt && !existing.endedAt && command.kind !== 'finish-surgery') {
+      throw new ValidationError('La cirugía está en curso. Finalízala antes de modificar la cita.')
+    }
     let appointment
-    if (command.kind === 'status') {
+    if (command.kind === 'start-surgery') {
+      if (!existing || existing.duration !== null || existing.date !== today(now)) {
+        throw new ValidationError('Solo puedes iniciar una cirugía de hoy con duración sin definir.')
+      }
+      if (state.appointments.some((item) => item.startedAt && !item.endedAt)) {
+        throw new ValidationError('Ya hay una cirugía en curso. Finalízala antes de iniciar otra.')
+      }
+      appointment = { ...existing, startedAt: now.toISOString(), status: 'confirmed' }
+    } else if (command.kind === 'finish-surgery') {
+      if (!existing?.startedAt || existing.endedAt || now.getTime() < Date.parse(existing.startedAt)) {
+        throw new ValidationError('No se pudo registrar el fin. Revisa la hora de inicio.')
+      }
+      appointment = { ...existing, status: 'completed', endedAt: now.toISOString(),
+        actualDurationMs: now.getTime() - Date.parse(existing.startedAt) }
+    } else if (editingNotes) {
+      appointment = { ...existing, note: field(command.note, 'Nota de la consulta', 4000),
+        diagnosis: field(command.diagnosis, 'Diagnóstico', 500), plan: field(command.plan, 'Plan y seguimiento', 1500) }
+    } else if (command.kind === 'status') {
       if (!existing || !['confirmed', 'completed', 'cancelled'].includes(command.status)) {
         throw new ValidationError('El cambio de estado no es válido.')
       }
@@ -156,7 +177,10 @@
         throw new ValidationError('La hora y la duración deben quedar dentro del mismo día.')
       }
       if (!closed && !['pending', 'confirmed'].includes(command.status)) throw new ValidationError('Selecciona un estado válido.')
-      if (command.status === 'completed' && !started({ date, time }, now)) {
+      if (existing?.endedAt && (duration !== null || date !== existing.date || time !== existing.time)) {
+        throw new ValidationError('La cirugía ya tiene tiempos registrados. Conserva su fecha, hora y duración originales.')
+      }
+      if (command.status === 'completed' && !existing?.endedAt && !started({ date, time }, now)) {
         throw new ValidationError('Una consulta completada debe tener una fecha y hora pasadas.')
       }
       let site = command.site ?? existing?.site

@@ -94,6 +94,7 @@ function showToast(message) {
 
 function render() {
   const { page, patient } = route()
+  const running = data.appointments.find((item) => item.startedAt && !item.endedAt)
   const current = { agenda: 'Agenda', patients: 'Pacientes', doctor: 'Perfil profesional' }[page]
   document.title = `${patient ? patient.name : current} · ${doctor}`
   shell.innerHTML = `
@@ -109,6 +110,9 @@ function render() {
         ${mode === 'private' ? iconButton('logout', 'logout', 'Cerrar sesión') : ''}
       </div>
     </header>
+    ${running ? `<button type="button" class="running-surgery" data-action="appointment" data-id="${escapeHtml(running.id)}">
+      ${icon('clock', 18)} Cirugía en curso ${elapsedTimer(running)} · Ver cita ${icon('arrow', 16)}
+    </button>` : ''}
     <div class="workspace">
       <main id="main" tabindex="-1">${page === 'agenda' ? agenda() : page === 'doctor' ? doctorProfile() : patient ? profile(patient) : directory()}</main>
     </div>`
@@ -140,6 +144,7 @@ function siteOptions(selected, placeholder, includeUnknown = false) {
 }
 
 function editButton(item) {
+  if (item.startedAt && !item.endedAt) return ''
   const label = 'Editar cita de ' + escapeHtml(person(item.patientId).name) + ' · ' + item.time
   return `<button type="button" class="icon-button edit-visit" data-action="edit-appointment" data-id="${escapeHtml(item.id)}" aria-label="${label}" title="${label}">${icon('edit', 17)}</button>`
 }
@@ -233,7 +238,7 @@ function hourlyView(daily, displayed) {
     const start = M.minutes(item.time)
     addGap(start)
     const position = `data-offset="${start - first}" data-length="${M.reservedMinutes(item)}"`
-    const range = item.time + (item.duration === null ? ' · Sin fin definido' : ' – ' + reservedUntil(item))
+    const range = item.time + (item.startedAt ? (item.endedAt ? ' · ' + elapsed(item.actualDurationMs) : ' · En curso') : item.duration === null ? ' · Sin fin definido' : ' – ' + reservedUntil(item))
     if (displayed.includes(item)) {
       const name = escapeHtml(person(item.patientId).name)
       const label = `${range} · ${name} · ${locationName(item)} · ${M.states[item.status]}`
@@ -265,7 +270,7 @@ function appointmentRow(item) {
   const dossier = 'Ver expediente de ' + escapeHtml(patient.name)
   return `<div class="appointment-row">
     <button type="button" class="visit" data-action="appointment" data-id="${escapeHtml(item.id)}">
-      <span class="appointment-time"><strong>${item.time}</strong><small>${item.duration === null ? 'Sin definir' : reservedUntil(item)}</small></span>
+      <span class="appointment-time"><strong>${item.time}</strong><small>${item.startedAt ? (item.endedAt ? elapsed(item.actualDurationMs) : 'En curso') : item.duration === null ? 'Sin definir' : reservedUntil(item)}</small></span>
       <span class="appointment-person"><strong>${escapeHtml(patient.name)}</strong><small>${escapeHtml(item.reason)}</small>${locationLine(item)}</span>
       ${pill(item.status)}
     </button>
@@ -403,6 +408,33 @@ function clinicalSummary(patient, completed) {
   </section>`
 }
 
+function elapsed(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map((n) => String(n).padStart(2, '0')).join(':')
+}
+
+function elapsedTimer(item) {
+  const start = Date.parse(item.startedAt)
+  return `<strong data-start-ms="${start}">${elapsed(Date.now() - start)}</strong>`
+}
+
+setInterval(() => {
+  document.querySelectorAll('[data-start-ms]').forEach((timer) => {
+    timer.textContent = elapsed(Date.now() - Number(timer.dataset.startMs))
+  })
+}, 1000)
+
+function surgeryRecord(item) {
+  if (!item.startedAt) return ''
+  const stamp = (iso) => dated(M.today(new Date(iso))) + ' · ' + M.clock(new Date(iso)) + ':' + iso.slice(17, 19)
+  return `<div class="surgery-record">
+    <strong>${item.endedAt ? 'Duración real · ' + elapsed(item.actualDurationMs) : 'Cirugía en curso · ' + elapsedTimer(item)}</strong>
+    <span>Inicio · ${stamp(item.startedAt)}</span>
+    ${item.endedAt ? `<span>Fin · ${stamp(item.endedAt)}</span>` : ''}
+  </div>`
+}
+
 function consultationNotes(item) {
   return [['Diagnóstico', item.diagnosis], ['Nota de la consulta', item.note], ['Plan y seguimiento', item.plan]]
     .filter(([, value]) => value)
@@ -427,7 +459,7 @@ function profile(patient) {
             <article class="timeline-entry"><span class="timeline-icon">${icon(item.status === 'completed' ? 'check' : 'calendar', 19)}</span>
               <div><p class="timeline-date">${dated(item.date)} · ${item.time}</p>
                 <button type="button" class="text-button timeline-title" data-action="appointment" data-id="${escapeHtml(item.id)}">${escapeHtml(item.reason)}</button>
-                ${locationLine(item)}${consultationNotes(item)}</div><div class="visit-actions">${pill(item.status)}${editButton(item)}</div>
+                ${locationLine(item)}${surgeryRecord(item)}${consultationNotes(item)}</div><div class="visit-actions">${pill(item.status)}${editButton(item)}</div>
             </article>`).join('')}</div>` : empty('file', 'Sin consultas en el historial', 'Las citas completadas, canceladas o pasadas aparecerán aquí.')}
         </section>
         <section class="card record-card"><header class="card-heading"><div><h2>Próximas citas</h2></div></header>
@@ -586,6 +618,11 @@ function appointmentForm(existing, patientId, slot) {
       </div>
     </div>
   `, existing ? 'Guardar cambios' : 'Agendar cita'))
+  if (existing?.endedAt) {
+    for (const field of dialog.querySelectorAll('[name=date], [name=time]')) field.readOnly = true
+    for (const choice of dialog.querySelector('[name=duration]').options) choice.disabled = !choice.selected
+    dialog.querySelector('#duration-note').hidden = true
+  }
 }
 
 function isSurgery(item) {
@@ -640,13 +677,20 @@ async function preparePDF(item, panel) {
 function appointmentDetail(item) {
   if (!item) return
   const patient = person(item.patientId)
-  const canEdit = M.active(item)
+  const running = item.startedAt && !item.endedAt
+  const canEdit = M.active(item) && !running
   openDialog('Detalle de la cita', `
     <div class="detail-person">${avatar(patient)}<div><strong>${escapeHtml(patient.name)}</strong><small>${escapeHtml(demographics(patient))}</small><a href="#pacientes/${encodeURIComponent(patient.id)}" data-action="open-profile">Ver expediente ${icon('arrow', 15)}</a></div>${pill(item.status)}</div>
     <div class="detail-line">${icon('calendar', 19)}<span>${longDate(item.date)} de ${item.date.slice(0, 4)}</span></div>
-    <div class="detail-line">${icon('clock', 19)}<span>${item.time}${item.duration === null ? ' · Duración sin definir' : '–' + reservedUntil(item) + ' · ' + item.duration + ' min'}</span></div>
+    <div class="detail-line">${icon('clock', 19)}<span>${item.time}${item.startedAt ? ' · Hora programada' : item.duration === null ? ' · Duración sin definir' : '–' + reservedUntil(item) + ' · ' + item.duration + ' min'}</span></div>
     <div class="detail-line">${icon('location', 19)}<span>${locationName(item)}</span></div>
     <div class="detail-text"><h3>Motivo de la consulta</h3><p>${escapeHtml(item.reason)}</p></div>
+    ${surgeryRecord(item)}
+    ${running ? button('finish-surgery', 'Finalizar cirugía', 'check', 'primary', item.id)
+      : canEdit && item.duration === null && item.date === M.today()
+        ? button('start-surgery', 'Iniciar cirugía', 'clock', 'primary', item.id) : ''}
+    ${item.endedAt ? button('surgery-notes', 'Notas de cirugía', 'edit', 'secondary', item.id) : ''}
+    <p class="form-error" role="alert" hidden></p>
     ${consultationNotes(item)}
     ${isSurgery(item) ? '<div class="ug-download" role="status">Preparando el PDF de Red Médica UG…</div>' : ''}
     ${canEdit ? `<div class="dialog-actions detail-actions">
@@ -654,7 +698,7 @@ function appointmentDetail(item) {
       ${button('edit-appointment', 'Editar', 'edit', 'secondary', item.id)}
       ${item.status === 'pending' ? button('confirm-appointment', 'Confirmar', '', 'secondary', item.id) : ''}
       ${M.started(item) ? button('complete-appointment', 'Completar', '', 'primary', item.id) : ''}
-    </div><p class="form-error" role="alert" hidden></p>` : `<div class="dialog-actions">${button('edit-appointment','Editar cita','edit','secondary', item.id)}</div>`}`)
+    </div>` : running ? '' : `<div class="dialog-actions">${button('edit-appointment','Editar cita','edit','secondary', item.id)}</div>`}`)
   if (isSurgery(item)) preparePDF(item, dialog.querySelector('.ug-download'))
 }
 
@@ -816,6 +860,7 @@ document.addEventListener('submit', async (event) => {
       if (isSurgery(saved)) appointmentDetail(saved)
       showToast(element.dataset.id ? 'Cita actualizada' : 'Cita agendada')
     }
+    if (kind === 'surgery-notes') showToast('Notas guardadas en el historial')
     if (kind === 'status') showToast(values.status === 'cancelled' ? 'Cita cancelada' : 'Consulta registrada')
   } catch (error) {
     showError(element, error)
@@ -884,6 +929,25 @@ document.addEventListener('click', async (event) => {
     case 'prev-month': shiftMonth(-1); break
     case 'next-month': shiftMonth(1); break
     case 'retry': boot(); break
+    case 'surgery-notes':
+      openDialog('Notas de cirugía', form('surgery-notes', id, `${surgeryRecord(item)}
+        ${input('Diagnóstico', 'diagnosis', item.diagnosis, 'maxlength="500"')}
+        ${notesField('Nota de la consulta', 'note', item.note, 4000)}
+        ${notesField('Plan y seguimiento', 'plan', item.plan || '', 1500)}`, 'Guardar notas'))
+      break
+    case 'start-surgery':
+    case 'finish-surgery':
+      if (!item) break
+      dialogSaving = true
+      target.disabled = true
+      try {
+        await save({ kind: action, id })
+        refresh()
+        if (dialog.open) appointmentDetail(data.appointments.find((entry) => entry.id === id))
+        showToast(action === 'start-surgery' ? 'Inicio registrado' : 'Duración guardada en el historial')
+      } catch (error) { showError(dialog, error) }
+      finally { dialogSaving = false; target.disabled = false }
+      break
     case 'confirm-appointment':
       if (!item) break
       dialogSaving = true
