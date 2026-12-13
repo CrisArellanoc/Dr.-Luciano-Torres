@@ -16,7 +16,7 @@ const types = {
   '/model.js': ['model.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/assets/logo.png': ['assets/logo.png', 'image/png'],
-  '/assets/mano.webp': ['assets/mano.webp', 'image/webp'],
+  '/assets/manos.webp': ['assets/manos.webp', 'image/webp'],
 }
 const sessionAge = 8 * 60 * 60
 const sessions = new Map()

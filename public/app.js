@@ -27,6 +27,7 @@ let mode = 'demo'
 let data = M.emptyState()
 let day = M.today()
 let month = day.slice(0, 7)
+let calendarOpen = false
 let filter = 'all'
 let search = ''
 let toastTimer
@@ -44,11 +45,12 @@ const shortDate = (iso) => dateLabel(iso, { day: 'numeric', month: 'short' }).re
 const monthLabel = (iso) => cap(dateLabel(iso + '-01', { month: 'long', year: 'numeric' }))
 const endTime = (appointment) => M.timeAt(M.minutes(appointment.time) + appointment.duration)
 const pill = (status) => `<span class="pill ${status}"><i></i>${M.states[status]}</span>`
-const avatar = (patient, extra = '') => `<span class="avatar tone-${patient.name.charCodeAt(0) % 5} ${extra}" aria-hidden="true">${escapeHtml(initial(patient.name))}</span>`
+const avatar = (patient) => `<span class="avatar" aria-hidden="true">${escapeHtml(initial(patient.name))}</span>`
 const option = (value, label, selected) => `<option value="${escapeHtml(value)}" ${String(value) === String(selected) ? 'selected' : ''}>${escapeHtml(label)}</option>`
 const iconButton = (action, glyph, label) => `<button type="button" class="icon-button" data-action="${action}" aria-label="${label}" title="${label}">${icon(glyph, 17)}</button>`
 const button = (action, label, glyph, style = 'primary', id = '') => `<button type="button" class="button ${style}" data-action="${action}" ${id ? `data-id="${escapeHtml(id)}"` : ''}>${glyph ? icon(glyph, 19) : ''}${label}</button>`
-const brand = () => `<img class="brand-logo" src="assets/logo.png" alt="" width="48" height="48"><span><strong>Dr. Luciano Torres</strong><small>Traumatología y ortopedia · Cirugía de mano</small></span>`
+const brand = () => `<img class="brand-logo" src="assets/logo.png" alt="" width="54" height="54"><span><strong>Dr. Luciano Torres</strong><small>Traumatología y ortopedia <span>Cirugía de mano</span></small></span>`
+const mural = '<img class="mural" src="assets/manos.webp" width="1600" height="1200" alt="" fetchpriority="high">'
 
 function route() {
   const [, id] = location.hash.slice(1).split('/')
@@ -81,7 +83,6 @@ function render() {
       </nav>
       <div class="account">
         <span class="mode-tag">${mode === 'demo' ? '<i></i>Demostración' : icon('lock', 14) + 'Sesión privada'}</span>
-        <span class="doctor-avatar" aria-hidden="true">LT</span>
         ${mode === 'private' ? iconButton('logout', 'logout', 'Cerrar sesión') : ''}
       </div>
     </header>
@@ -92,10 +93,20 @@ function render() {
 
 function statusFilters(appointments) {
   const labels = { all: 'Todas', confirmed: 'Confirmadas', pending: 'Pendientes', completed: 'Completadas', cancelled: 'Canceladas' }
-  return Object.entries(labels).map(([status, label]) => {
-    const count = appointments.filter((item) => status === 'all' || item.status === status).length
-    return `<button type="button" data-action="filter" data-id="${status}" aria-pressed="${filter === status}">${label} <b>${count}</b></button>`
-  }).join('')
+  const options = Object.entries(labels).map(([status, label]) => ({
+    status, label, count: appointments.filter((item) => status === 'all' || item.status === status).length,
+  }))
+  return `<div class="filters" role="group" aria-label="Filtrar citas por estado">
+    ${options.map(({ status, label, count }) => `
+      <button type="button" data-action="filter" data-id="${status}" aria-pressed="${filter === status}">${label} <b>${count}</b></button>
+    `).join('')}
+    <select id="compact-filter" aria-label="Filtrar citas por estado">
+      ${options.map(({ status, label, count }) => option(status, (status === 'all' ? 'Todas las citas' : label) + ' (' + count + ')', filter)).join('')}
+    </select>
+    <button type="button" data-action="toggle-calendar" aria-expanded="${calendarOpen}" aria-controls="calendar">
+      ${icon('calendar', 17)} Calendario
+    </button>
+  </div>`
 }
 
 function agenda() {
@@ -103,40 +114,45 @@ function agenda() {
   const displayed = filter === 'all' ? appointments : appointments.filter((item) => item.status === filter)
   const next = data.appointments.filter((item) => M.active(item) && item.date + endTime(item) > M.today() + M.clock()).sort(M.order)[0]
   return `
-    <section class="hero" aria-labelledby="agenda-title">
-      <div class="hero-art" aria-hidden="true"><img src="assets/mano.webp" alt=""></div>
-      <div class="hero-content">
-        <p class="hero-date">${icon('calendar', 17)}${longDate(M.today())}</p>
-        <h1 id="agenda-title">Agenda <em>médica</em></h1>
-        ${button('new-appointment', 'Nueva cita', 'plus')}
+    <header class="cover">
+      ${mural}
+      <div class="cover-inner">
+        <h1 id="agenda-title" aria-label="${longDate(day)} de ${day.slice(0, 4)}">
+          <span class="month-line">${monthLabel(day.slice(0, 7))}</span>
+          ${cap(dateLabel(day, { weekday: 'long' }))} ${Number(day.slice(8))}
+        </h1>
+        <div class="date-actions">
+          ${iconButton('prev-day', 'back', 'Día anterior')}
+          ${button('today', 'Hoy', '', 'secondary')}
+          ${iconButton('next-day', 'arrow', 'Día siguiente')}
+        </div>
       </div>
-    </section>
+    </header>
     <div class="agenda-grid">
-      <section class="card agenda-card" aria-labelledby="day-title">
+      <section class="agenda-card" aria-labelledby="day-title">
         <header class="card-heading">
-          <h2 id="day-title">${longDate(day)}</h2>
-          <div class="date-actions">
-            ${iconButton('prev-day', 'left', 'Día anterior')}
-            ${button('today', 'Hoy', '', 'secondary')}
-            ${iconButton('next-day', 'right', 'Día siguiente')}
-          </div>
+          <h2 id="day-title">Citas del día</h2>
+          ${button('new-appointment', 'Nueva cita', 'plus')}
         </header>
-        <div class="filters" role="group" aria-label="Filtrar citas por estado">${statusFilters(appointments)}</div>
+        ${statusFilters(appointments)}
         ${displayed.length ? `<div class="appointment-list">${displayed.map(appointmentRow).join('')}</div>`
           : empty('calendar', appointments.length ? 'Sin citas con este estado' : 'No hay citas para este día', appointments.length ? 'Elige otro estado para ver más citas.' : 'Selecciona otra fecha o agenda una cita.') }
       </section>
-      <div class="agenda-aside">${calendar()}${nextCard(next)}</div>
+      <aside class="agenda-aside">${calendar()}${nextCard(next)}</aside>
     </div>`
 }
 
 function appointmentRow(item) {
   const patient = person(item.patientId)
-  return `<button class="appointment-row" type="button" data-action="appointment" data-id="${escapeHtml(item.id)}">
-    <span class="appointment-time"><strong>${item.time}</strong><small>${endTime(item)}</small></span>
-    ${avatar(patient)}
-    <span class="appointment-person"><strong>${escapeHtml(patient.name)}</strong><small>${escapeHtml(item.reason)}</small></span>
-    ${pill(item.status)}<span class="row-arrow">${icon('right', 17)}</span>
-  </button>`
+  const dossier = 'Ver expediente de ' + escapeHtml(patient.name)
+  return `<div class="appointment-row">
+    <button type="button" class="visit" data-action="appointment" data-id="${escapeHtml(item.id)}">
+      <span class="appointment-time"><strong>${item.time}</strong><small>${endTime(item)}</small></span>
+      <span class="appointment-person"><strong>${escapeHtml(patient.name)}</strong><small>${escapeHtml(item.reason)}</small></span>
+      ${pill(item.status)}
+    </button>
+    <a class="dossier" href="#pacientes/${encodeURIComponent(patient.id)}" aria-label="${dossier}" title="${dossier}">${icon('file', 19)}</a>
+  </div>`
 }
 
 function calendar() {
@@ -148,10 +164,9 @@ function calendar() {
   const dates = Array.from({ length: Math.ceil(dayCount / 7) * 7 }, (_, index) => M.addDays(start, index))
   const currentDay = M.today()
   const marked = new Set(data.appointments.filter((item) => item.status !== 'cancelled').map((item) => item.date))
-  return `<section class="card calendar-card" aria-labelledby="calendar-title">
-    <header class="card-heading"><div><h2 id="calendar-title">Calendario</h2></div><span class="subtle-icon">${icon('calendar', 19)}</span></header>
+  return `<section id="calendar" class="calendar-card" aria-labelledby="calendar-title">
     <div class="calendar-month">
-      <strong>${monthLabel(month)}</strong><div>
+      <h2 id="calendar-title">${monthLabel(month)}</h2><div>
       ${iconButton('prev-month', 'left', 'Mes anterior')}${iconButton('next-month', 'right', 'Mes siguiente')}</div>
     </div>
     <div class="calendar-grid">
@@ -163,9 +178,12 @@ function calendar() {
 
 function nextCard(next) {
   if (!next) return `<section class="next-card"><span class="next-label">${icon('clock', 18)}Próxima cita</span><p>No hay próximas citas programadas.</p></section>`
-  return `<section class="next-card"><span class="next-label">${icon('clock', 18)}Próxima cita</span>
-    <h2>${escapeHtml(person(next.patientId).name)}</h2><p>${cap(shortDate(next.date))} · ${next.time}</p>
-    ${button('appointment', 'Ver cita', 'arrow', 'next-link', next.id)}</section>`
+  return `<button type="button" class="next-card" data-action="appointment" data-id="${escapeHtml(next.id)}">
+    <span class="next-label">${icon('clock', 16)}Próxima cita</span>
+    <strong>${escapeHtml(person(next.patientId).name)}</strong>
+    <span>${longDate(next.date)} · ${next.time}</span>
+    <span class="row-arrow">${icon('arrow', 23)}</span>
+  </button>`
 }
 
 function empty(glyph, title, hint) {
@@ -173,12 +191,12 @@ function empty(glyph, title, hint) {
 }
 
 function directory() {
-  return `<section class="page-heading"><div><h1>Pacientes</h1><p>Busca un paciente para consultar su expediente.</p></div>
-    ${button('new-patient', 'Nuevo paciente', 'plus')}</section>
+  return `<header class="cover directory-cover">${mural}<div class="cover-inner"><h1>Pacientes</h1></div></header>
     <section class="card directory-card" aria-label="Directorio de pacientes">
       <div class="directory-tools">
         <label class="search">${icon('search', 19)}<input type="search" id="patient-search" placeholder="Buscar por nombre, correo o teléfono" aria-label="Buscar pacientes" value="${escapeHtml(search)}"></label>
         <span id="patient-count" role="status"></span>
+        ${button('new-patient', 'Nuevo paciente', 'plus')}
       </div>
       <div id="patient-list"></div>
     </section>`
@@ -207,11 +225,12 @@ function profile(patient) {
   const own = data.appointments.filter((item) => item.patientId === patient.id).sort(M.order)
   const upcoming = own.filter((item) => M.active(item) && item.date + endTime(item) > M.today() + M.clock())
   const history = own.filter((item) => !upcoming.includes(item)).reverse()
-  return `<a class="back-link" href="#pacientes">${icon('back', 17)}Pacientes</a>
-    <section class="hero profile-hero">
-      <div class="profile-identity">${avatar(patient, 'large')}<div><h1>${escapeHtml(patient.name)}</h1><p>Expediente del paciente</p></div></div>
+  return `<div class="record">
+    <a class="back-link" href="#pacientes">${icon('back', 17)}Pacientes</a>
+    <header class="profile-hero">
+      <div class="profile-identity"><p>Expediente del paciente</p><h1>${escapeHtml(patient.name)}</h1></div>
       <div class="profile-actions">${button('edit-patient', 'Editar ficha', 'edit', 'secondary', patient.id)}${button('new-appointment', 'Nueva cita', 'plus', 'primary', patient.id)}</div>
-    </section>
+    </header>
     <div class="profile-grid">
       <div class="profile-main">
         <section class="card record-card"><header class="card-heading"><div><h2>Historial de consultas</h2><p>De la más reciente a la más antigua</p></div><span class="subtle-icon">${icon('file')}</span></header>
@@ -235,7 +254,7 @@ function profile(patient) {
           <div class="background"><h3>Antecedentes</h3><p>${escapeHtml(patient.background || 'Sin antecedentes registrados.')}</p></div>
         </div>
       </section>
-    </div>`
+    </div></div>`
 }
 
 function refresh() {
@@ -322,6 +341,7 @@ function changeStatus(item, status) {
 }
 
 function chooseDay(value) {
+  calendarOpen = false
   day = value
   month = value.slice(0, 7)
   filter = 'all'
@@ -386,7 +406,7 @@ function showError(formElement, error) {
 function auth(step, message = '') {
   document.title = 'Acceso · Dr. Luciano Torres'
   const setup = step === 'setup'
-  shell.innerHTML = `<main id="main" class="auth-page"><section class="card auth-card">
+  shell.innerHTML = `<main id="main" class="auth-page">${mural}<section class="card auth-card">
     <div class="brand">${brand()}</div><h1>${setup ? 'Configura tu acceso' : 'Ingresa al consultorio'}</h1>
     <p>${setup ? 'Crea una contraseña personal para abrir tu agenda en este equipo.' : 'Ingresa tu contraseña para abrir la agenda.'}</p>
     <form data-kind="${step}">
@@ -477,7 +497,17 @@ document.addEventListener('click', async (event) => {
       refresh()
       shell.querySelector('.filters [aria-pressed="true"]').focus()
       break
-    case 'pick-day': chooseDay(id); break
+    case 'toggle-calendar':
+      calendarOpen = !calendarOpen
+      target.setAttribute('aria-expanded', String(calendarOpen))
+      break
+    case 'pick-day':
+      chooseDay(id)
+      if (shell.querySelector('#compact-filter').offsetWidth) {
+        shell.querySelector('[data-action="toggle-calendar"]').focus()
+        return
+      }
+      break
     case 'prev-day': chooseDay(M.addDays(day, -1)); break
     case 'next-day': chooseDay(M.addDays(day, 1)); break
     case 'prev-month': shiftMonth(-1); break
@@ -511,6 +541,12 @@ document.addEventListener('click', async (event) => {
   }
 })
 
+document.addEventListener('change', (event) => {
+  if (event.target.id !== 'compact-filter') return
+  filter = event.target.value
+  refresh()
+  shell.querySelector('#compact-filter').focus()
+})
 document.addEventListener('input', (event) => {
   if (event.target.id !== 'patient-search') return
   search = event.target.value
