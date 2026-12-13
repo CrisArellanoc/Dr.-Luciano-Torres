@@ -1,4 +1,4 @@
-# Consultorio del Dr. Luciano Torres
+# Consultorio del Dr. Luciano Torres Sánchez
 
 Aplicación en español para un médico. Retoma del panel de Liz Care la agenda y el expediente cronológico.
 

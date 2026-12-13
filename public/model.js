@@ -54,8 +54,17 @@
     return value.trim()
   }
 
+  function addSite(state, value, id) {
+    const name = field(value, 'Nombre de la sede', 150, true).replace(/\s+/g, ' ')
+    const existing = Object.entries({ ...sites, ...state.customSites }).find(([, label]) => fold(label) === fold(name))
+    if (existing) return { state, id: existing[0] }
+    const key = 'site-' + id
+    return { state: { ...state, customSites: { ...state.customSites, [key]: name } }, id: key }
+  }
+
   function apply(state, command, { id, now = new Date() }) {
     if (!command || typeof command !== 'object') throw new ValidationError('La solicitud no es válida.')
+    if (command.kind === 'site') return addSite(state, command.customSite, id)
     if (command.kind === 'patient') {
       const existing = state.patients.find((patient) => patient.id === command.id)
       if (command.id && !existing) throw new ValidationError('El paciente ya no está disponible.')
@@ -92,7 +101,8 @@
     }
 
     const existing = state.appointments.find((item) => item.id === command.id)
-    if ((command.id && !existing) || (existing && !active(existing))) {
+    const closed = existing && !active(existing)
+    if ((command.id && !existing) || (closed && (command.kind !== 'appointment' || command.status !== existing.status))) {
       throw new ValidationError('Esta cita ya no se puede modificar.')
     }
     let appointment
@@ -123,12 +133,23 @@
       if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time) || !durations.includes(duration) || minutes(time) + duration > 1440) {
         throw new ValidationError('La hora y la duración deben quedar dentro del mismo día.')
       }
-      if (!['pending', 'confirmed'].includes(command.status)) throw new ValidationError('Selecciona un estado válido.')
-      const site = command.site ?? existing?.site
-      if (typeof site !== 'string' || !Object.hasOwn(sites, site)) throw new ValidationError('Selecciona la sede de la cita.')
+      if (!closed && !['pending', 'confirmed'].includes(command.status)) throw new ValidationError('Selecciona un estado válido.')
+      if (command.status === 'completed' && !started({ date, time }, now)) {
+        throw new ValidationError('Una consulta completada debe tener una fecha y hora pasadas.')
+      }
+      let site = command.site ?? existing?.site
+      if (site === 'custom') {
+        const created = addSite(state, command.customSite, id)
+        site = created.id
+        state = created.state
+      }
+      if (typeof site !== 'string' || !Object.hasOwn({ ...sites, ...state.customSites }, site)) {
+        throw new ValidationError('Selecciona la sede de la cita.')
+      }
       appointment = {
+        ...existing,
         id: existing?.id ?? id, patientId, date, time, duration, site, status: command.status,
-        reason: field(command.reason, 'Motivo', 160, true), note: '',
+        reason: field(command.reason, 'Motivo', 160, true), note: existing?.note ?? '',
       }
       const start = minutes(time)
       const conflict = state.appointments.some((item) => {
@@ -136,7 +157,7 @@
         return item.id !== appointment.id && item.date === date && item.status !== 'cancelled'
           && start < otherStart + item.duration && start + duration > otherStart
       })
-      if (conflict) throw new ValidationError('El horario coincide con otra cita del médico. Elige otra hora, incluso si cambias de sede.')
+      if (conflict && appointment.status !== 'cancelled') throw new ValidationError('El horario coincide con otra cita del médico. Elige otra hora, incluso si cambias de sede.')
     } else {
       throw new ValidationError('La operación no es válida.')
     }

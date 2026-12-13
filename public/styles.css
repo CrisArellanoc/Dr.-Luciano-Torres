@@ -174,7 +174,12 @@ h2 { font-size: 28px; }
   font-size: 13px;
   font-weight: 600;
 }
-.location { gap: 4px; font-size: 12px; margin-top: 4px; line-height: 1.35; color: #3e686d; }
+.location { gap: 4px; font-size: 12px; margin-top: 4px; line-height: 1.35; color: #3e686d; overflow-wrap: anywhere; }
+.detail-line { overflow-wrap: anywhere; }
+.visit-actions, .upcoming { display: flex; align-items: center; gap: 6px; }
+.upcoming { border-top: 1px solid var(--line); }
+.upcoming .upcoming-row { border: none; min-width: 0; }
+.edit-visit { flex: none; color: var(--primary); }
 .short-site { display: none; }
 .visit .location { margin-left: -2px; }
 .visit-summary { margin-bottom: 18px; }
@@ -213,7 +218,7 @@ dialog select { text-overflow: ellipsis; }
 
 /* The time axis uses local wall-clock minutes, including between-hour starts. */
 .hourly { padding-top: 22px; }
-.hour-grid { --minute: 2px; --gutter: 68px; position: relative; }
+.hour-grid { --minute: 2px; --gutter: 68px; position: relative; border-bottom: 2px solid #759497; }
 .hour-line { height: calc(var(--minute) * 60); position: relative; }
 .hour-line::before, .hour-line::after {
   content: "";
@@ -221,9 +226,23 @@ dialog select { text-overflow: ellipsis; }
   left: var(--gutter);
   right: 0;
   top: 0;
-  border-top: 1px solid var(--line);
+  border-top: 2px solid #759497;
 }
-.hour-line::after { top: 50%; border-top-style: dashed; }
+.hour-line::after { top: 50%; border-top: 1px dashed #aba79e; }
+.now-line {
+  position: absolute;
+  left: -3px;
+  right: 0;
+  transform: translateY(-50%);
+  pointer-events: none;
+  font-size: 13px;
+  font-weight: 700;
+  background: linear-gradient(to right, var(--rust) var(--gutter), transparent var(--gutter));
+  color: white;
+  padding: 3px 5px;
+  border-radius: 4px;
+}
+.now-line::after { content: ""; position: absolute; top: 50%; left: var(--gutter); right: 0; border-top: 2px solid var(--rust); }
 .hour-line time {
   display: inline-block;
   transform: translateY(-50%);
@@ -250,7 +269,23 @@ dialog select { text-overflow: ellipsis; }
 .free-time:is(:hover, :focus-visible) { color: var(--primary); background: #e8eeeb; }
 .free-time:is(:hover, :focus-visible) span { opacity: 1; }
 .busy { color: #69645c; background: #ebe7df; border-left: 3px solid #aaa195; }
-.scheduled { align-items: stretch; flex-direction: column; justify-content: center; gap: 3px; border-left: 3px solid currentColor; }
+.scheduled { padding: 0 4px 0 0; gap: 0; border-left: 4px solid currentColor; }
+.event-details {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 10px;
+  gap: 3px;
+  text-align: left;
+  border: none;
+  background: transparent;
+}
+.scheduled .edit-visit { height: min(36px, 100%); width: 32px; }
+.scheduled .edit-visit:hover { background: #ffffffaa; }
 .scheduled.confirmed { background: #deebed; }
 .scheduled.completed { background: #e7ecdf; }
 .scheduled.pending { background: #f5e6d6; }
@@ -516,7 +551,11 @@ dialog::backdrop { background: #19343468; }
   .full-site { display: none; }
   .short-site { display: inline; }
   .hour-grid { --gutter: 47px; --minute: 2.2px; }
-  .hour-block { padding-inline: 7px; }
+  .hour-block:not(.scheduled) { padding-inline: 7px; }
+  .event-details { padding-inline: 6px; }
+  .visit-actions { flex-direction: column; gap: 0; }
+  .visit-actions .edit-visit { width: 32px; }
+  .timeline-entry .visit-actions { align-items: end; }
   .event-title { gap: 7px; }
   .event-title strong { font-size: 13px; }
   .event-title time, .hour-line time { font-size: 12px; }
@@ -579,7 +618,7 @@ dialog::backdrop { background: #19343468; }
 @media (max-width: 460px) {
   .masthead { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 4px; }
   .masthead nav { grid-column: 1 / -1; }
-  .brand strong { font-size: 20px; }
+  .brand strong { font-size: 18px; }
   .brand-logo { width: 39px; height: 39px; }
   .brand small { font-size: 10px; }
   .brand small span { display: block; }
@@ -591,7 +630,7 @@ dialog::backdrop { background: #19343468; }
 @media (max-width: 365px) {
   .account:has([data-action=logout]) .mode-tag { display: none; }
   .brand { gap: 3px; }
-  .brand strong { font-size: 18px; }
+  .brand strong { font-size: 17px; }
   .visit { display: grid; grid-template-columns: auto 1fr; row-gap: 4px; }
   .appointment-time { grid-row: span 2; min-width: 51px; }
   .visit .pill { grid-column: 2; }

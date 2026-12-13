@@ -48,7 +48,7 @@ const longDate = (iso) => cap(dateLabel(iso, { weekday: 'long', day: 'numeric', 
 const monthLabel = (iso) => cap(dateLabel(iso + '-01', { month: 'long', year: 'numeric' }))
 const endTime = (appointment) => M.timeAt(M.minutes(appointment.time) + appointment.duration)
 const dated = (date) => dateLabel(date, { day: 'numeric', month: 'short', year: 'numeric' })
-const locationName = (item) => M.sites[item.site] || 'Sede sin registrar'
+const locationName = (item) => escapeHtml(M.sites[item.site] || data.customSites?.[item.site] || 'Sede sin registrar')
 const shortSites = {
   purisima: 'Salud · Purísima del Rincón',
   consultorio: 'Consultorio · San Francisco',
@@ -66,7 +66,8 @@ const avatar = (patient) => `<span class="avatar" aria-hidden="true">${escapeHtm
 const option = (value, label, selected) => `<option value="${escapeHtml(value)}" ${String(value) === String(selected) ? 'selected' : ''}>${escapeHtml(label)}</option>`
 const iconButton = (action, glyph, label) => `<button type="button" class="icon-button" data-action="${action}" aria-label="${label}" title="${label}">${icon(glyph, 17)}</button>`
 const button = (action, label, glyph, style = 'primary', id = '') => `<button type="button" class="button ${style}" data-action="${action}" ${id ? `data-id="${escapeHtml(id)}"` : ''}>${glyph ? icon(glyph, 19) : ''}${label}</button>`
-const brand = () => `<img class="brand-logo" src="assets/logo.png" alt="" width="54" height="54"><span><strong>Dr. Luciano Torres</strong><small>Traumatología y ortopedia <span>Cirugía de mano</span></small></span>`
+const doctor = 'Dr. Luciano Torres Sánchez'
+const brand = () => `<img class="brand-logo" src="assets/logo.png" alt="" width="54" height="54"><span><strong>${doctor}</strong><small>Traumatología y ortopedia <span>Cirugía de mano</span></small></span>`
 const mural = '<img class="mural" src="assets/manos.webp" width="1600" height="1200" alt="" fetchpriority="high">'
 
 function route() {
@@ -90,10 +91,10 @@ function showToast(message) {
 function render() {
   const { page, patient } = route()
   const current = page === 'agenda' ? 'Agenda' : 'Pacientes'
-  document.title = `${patient ? patient.name : current} · Dr. Luciano Torres`
+  document.title = `${patient ? patient.name : current} · ${doctor}`
   shell.innerHTML = `
     <header class="masthead">
-      <a href="#agenda" class="brand" aria-label="Dr. Luciano Torres. Ir a la agenda">${brand()}</a>
+      <a href="#agenda" class="brand" aria-label="${doctor}. Ir a la agenda">${brand()}</a>
       <nav aria-label="Navegación principal">
         <a href="#agenda" ${page === 'agenda' ? 'aria-current="page"' : ''}>${icon('calendar')}<span>Agenda</span></a>
         <a href="#pacientes" ${page === 'patients' ? 'aria-current="page"' : ''}>${icon('users')}<span>Pacientes</span></a>
@@ -126,8 +127,16 @@ function statusFilters(appointments) {
   </div>`
 }
 
-function siteOptions(selected, placeholder) {
-  return option('', placeholder, selected) + Object.entries(M.sites).map(([key, name]) => option(key, name, selected)).join('')
+function siteOptions(selected, placeholder, includeUnknown = false) {
+  const sites = { ...M.sites, ...data.customSites }
+  if (includeUnknown) sites.unknown = 'Sede sin registrar'
+  sites.custom = 'Personalizar sede…'
+  return option('', placeholder, selected) + Object.entries(sites).map(([key, name]) => option(key, name, selected)).join('')
+}
+
+function editButton(item) {
+  const label = 'Editar cita de ' + escapeHtml(person(item.patientId).name) + ' · ' + item.time
+  return `<button type="button" class="icon-button edit-visit" data-action="edit-appointment" data-id="${escapeHtml(item.id)}" aria-label="${label}" title="${label}">${icon('edit', 17)}</button>`
 }
 
 function agendaTools() {
@@ -137,9 +146,8 @@ function agendaTools() {
       <button type="button" data-action="view" data-id="hours" aria-pressed="${agendaView === 'hours'}">${icon('clock', 17)}Por hora</button>
     </div>
     <label class="site-filter">${icon('location', 16)}
-      <select id="site-filter" aria-label="Filtrar por sede" title="${M.sites[siteFilter] || 'Filtrar por sede'}">
-        ${siteOptions(siteFilter, 'Todas las sedes')}
-        ${data.appointments.some((item) => !item.site) || siteFilter === 'unknown' ? option('unknown', 'Sede sin registrar', siteFilter) : ''}
+      <select id="site-filter" aria-label="Filtrar por sede" title="${siteFilter ? locationName({site:siteFilter}) : 'Filtrar por sede'}">
+        ${siteOptions(siteFilter, 'Todas las sedes', data.appointments.some((item) => !item.site) || siteFilter === 'unknown')}
       </select>
     </label>
   </div>`
@@ -219,12 +227,13 @@ function hourlyView(daily, displayed) {
     if (displayed.includes(item)) {
       const name = escapeHtml(person(item.patientId).name)
       const label = `${range} · ${name} · ${locationName(item)} · ${M.states[item.status]}`
-      blocks.push(`<button type="button" class="hour-block scheduled ${item.status}" ${position} data-action="appointment"
+      blocks.push(`<div class="hour-block scheduled ${item.status}" ${position}>
+        <button class="event-details" type="button" data-action="appointment"
         data-id="${escapeHtml(item.id)}" title="${label}" aria-label="${label}">
         <span class="event-title"><time>${range}</time><strong>${name}</strong>${pill(item.status)}</span>
         ${locationLine(item)}
         ${item.duration >= 45 ? `<span class="event-reason">${escapeHtml(item.reason)}</span>` : ''}
-      </button>`)
+        </button>${editButton(item)}</div>`)
     } else {
       blocks.push(`<div class="hour-block busy" ${position}>${range} · Ocupado</div>`)
     }
@@ -233,7 +242,9 @@ function hourlyView(daily, displayed) {
   addGap(last)
   return `<div class="hourly">
     ${!displayed.length && (filter !== 'all' || siteFilter) ? '<p class="no-matches">No hay citas que coincidan con los filtros.</p>' : ''}
-    <div class="hour-grid" aria-label="Horario del día">${hours.join('')}${blocks.join('')}</div>
+    <div class="hour-grid" aria-label="Horario del día">${hours.join('')}${blocks.join('')}
+      <time class="now-line" data-first="${first}" data-last="${last}" hidden></time>
+    </div>
     ${cancelled.length ? `<h3>Canceladas</h3>${appointmentList(cancelled)}` : ''}
   </div>`
 }
@@ -247,7 +258,9 @@ function appointmentRow(item) {
       <span class="appointment-person"><strong>${escapeHtml(patient.name)}</strong><small>${escapeHtml(item.reason)}</small>${locationLine(item)}</span>
       ${pill(item.status)}
     </button>
-    <a class="dossier" href="#pacientes/${encodeURIComponent(patient.id)}" aria-label="${dossier}" title="${dossier}">${icon('file', 19)}</a>
+    <div class="visit-actions">${editButton(item)}
+      <a class="dossier" href="#pacientes/${encodeURIComponent(patient.id)}" aria-label="${dossier}" title="${dossier}">${icon('file', 19)}</a>
+    </div>
   </div>`
 }
 
@@ -366,13 +379,13 @@ function profile(patient) {
             <article class="timeline-entry"><span class="timeline-icon">${icon(item.status === 'completed' ? 'check' : 'calendar', 19)}</span>
               <div><p class="timeline-date">${dated(item.date)} · ${item.time}</p>
                 <button type="button" class="text-button timeline-title" data-action="appointment" data-id="${escapeHtml(item.id)}">${escapeHtml(item.reason)}</button>
-                ${locationLine(item)}${consultationNotes(item)}</div>${pill(item.status)}
+                ${locationLine(item)}${consultationNotes(item)}</div><div class="visit-actions">${pill(item.status)}${editButton(item)}</div>
             </article>`).join('')}</div>` : empty('file', 'Sin consultas en el historial', 'Las citas completadas, canceladas o pasadas aparecerán aquí.')}
         </section>
         <section class="card record-card"><header class="card-heading"><div><h2>Próximas citas</h2></div></header>
-          ${upcoming.length ? upcoming.map((item) => `<button type="button" class="upcoming-row" data-action="appointment" data-id="${escapeHtml(item.id)}">
+          ${upcoming.length ? upcoming.map((item) => `<div class="upcoming"><button type="button" class="upcoming-row" data-action="appointment" data-id="${escapeHtml(item.id)}">
             ${icon('calendar', 19)}<span><strong>${escapeHtml(item.reason)}</strong><small>${longDate(item.date)} de ${item.date.slice(0, 4)} · ${item.time}</small>${locationLine(item)}</span>${pill(item.status)}
-          </button>`).join('') : empty('calendar', 'Sin citas próximas', 'Las citas activas de este paciente aparecerán aquí.')}
+          </button>${editButton(item)}</div>`).join('') : empty('calendar', 'Sin citas próximas', 'Las citas activas de este paciente aparecerán aquí.')}
         </section>
       </div>
       <section class="card record-card patient-details"><header class="card-heading"><div><h2>Ficha del paciente</h2></div></header>
@@ -385,8 +398,21 @@ function profile(patient) {
     </div></div>`
 }
 
+function updateClockLine() {
+  const line = document.querySelector('.now-line')
+  if (!line) return
+  const time = M.clock()
+  const minute = M.minutes(time)
+  const first = Number(line.dataset.first)
+  line.hidden = day !== M.today() || minute < first || minute >= Number(line.dataset.last)
+  line.textContent = time
+  line.style.top = 'calc(var(--minute) * ' + (minute - first) + ')'
+}
+setInterval(updateClockLine, 30000)
+
 function refresh() {
   render()
+  updateClockLine()
   renderDirectory()
   document.querySelectorAll('.hour-block').forEach((block) => {
     block.style.top = 'calc(var(--minute) * ' + block.dataset.offset + ')'
@@ -444,6 +470,12 @@ function patientForm(patient, forAppointment = false, time = '') {
   `, 'Guardar paciente'))
 }
 
+function customSiteInput(hidden = false) {
+  return `<label class="field custom-site" ${hidden ? 'hidden' : ''}><span>Nombre de la sede</span>
+    <input name="customSite" maxlength="150" placeholder="Nombre del consultorio o dirección" ${hidden ? 'disabled' : 'autofocus'} required>
+  </label>`
+}
+
 function appointmentForm(existing, patientId, slot) {
   if (!data.patients.length) {
     openDialog('Nueva cita', `<p class="dialog-hint">Registra un paciente para poder agendar su cita.</p>
@@ -460,10 +492,11 @@ function appointmentForm(existing, patientId, slot) {
       : `<label class="field"><span>Paciente</span><select name="patientId" required autofocus>${option('', 'Selecciona un paciente', selected)}
         ${[...data.patients].sort((a, b) => a.name.localeCompare(b.name, 'es-MX')).map((item) => option(item.id, item.name, selected)).join('')}</select></label>`}
     <label class="field"><span>Sede de la cita</span><select name="site" required>${siteOptions(site, 'Selecciona una sede')}</select></label>
+    ${customSiteInput(true)}
     <div class="form-grid">${input('Fecha', 'date', date, 'type="date" min="1900-01-01" max="9999-12-31" required')}${input('Hora (Centro de México)', 'time', existing?.time || slot?.time || '09:00', 'type="time" required' + (existing ? ' autofocus' : ''))}</div>
     <div class="form-grid">
       <label class="field"><span>Duración</span><select name="duration">${M.durations.map((value) => option(value, value + ' min', duration)).join('')}</select></label>
-      <label class="field"><span>Estado</span><select name="status">${['pending', 'confirmed'].map((key) => option(key, M.states[key], existing?.status || 'pending')).join('')}</select></label>
+      <label class="field"><span>Estado</span><select name="status">${(existing && !M.active(existing) ? [existing.status] : ['pending', 'confirmed']).map((key) => option(key, M.states[key], existing?.status || 'pending')).join('')}</select></label>
     </div>
     ${input('Motivo de la consulta', 'reason', existing?.reason, 'required maxlength="160" placeholder="Por ejemplo, consulta de seguimiento"')}
   `, existing ? 'Guardar cambios' : 'Agendar cita'))
@@ -485,7 +518,7 @@ function appointmentDetail(item) {
       ${button('edit-appointment', 'Editar', 'edit', 'secondary', item.id)}
       ${item.status === 'pending' ? button('confirm-appointment', 'Confirmar', '', 'secondary', item.id) : ''}
       ${M.started(item) ? button('complete-appointment', 'Completar', '', 'primary', item.id) : ''}
-    </div><p class="form-error" role="alert" hidden></p>` : ''}`)
+    </div><p class="form-error" role="alert" hidden></p>` : `<div class="dialog-actions">${button('edit-appointment','Editar cita','edit','secondary', item.id)}</div>`}`)
 }
 
 function changeStatus(item, status) {
@@ -564,7 +597,7 @@ function showError(formElement, error) {
 }
 
 function auth(step, message = '') {
-  document.title = 'Acceso · Dr. Luciano Torres'
+  document.title = 'Acceso · ' + doctor
   const setup = step === 'setup'
   shell.innerHTML = `<main id="main" class="auth-page">${mural}<section class="card auth-card">
     <div class="brand">${brand()}</div><h1>${setup ? 'Configura tu acceso' : 'Ingresa al consultorio'}</h1>
@@ -618,8 +651,13 @@ document.addEventListener('submit', async (event) => {
     }
     const id = await save({ ...values, kind, id: element.dataset.id })
     dialog.close()
-    if (kind === 'appointment' && route().page === 'agenda') {
-      if (siteFilter) siteFilter = values.site
+    if (kind === 'site') {
+      siteFilter = id
+      filter = 'all'
+      refresh()
+      showToast('Sede seleccionada')
+    } else if (kind === 'appointment' && route().page === 'agenda') {
+      if (siteFilter) siteFilter = data.appointments.find((entry) => entry.id === id).site
       chooseDay(values.date)
     }
     else refresh()
@@ -713,7 +751,20 @@ document.addEventListener('click', async (event) => {
 })
 
 document.addEventListener('change', (event) => {
+  if (event.target.name === 'site') {
+    const custom = event.target.value === 'custom'
+    const field = dialog.querySelector('.custom-site')
+    field.hidden = !custom
+    field.querySelector('input').disabled = !custom
+    if (custom) field.querySelector('input').focus()
+    return
+  }
   if (event.target.id === 'site-filter') {
+    if (event.target.value === 'custom') {
+      event.target.value = siteFilter
+      openDialog('Personalizar sede', form('site', '', customSiteInput(), 'Guardar y seleccionar'))
+      return
+    }
     siteFilter = event.target.value
     filter = 'all'
     refresh()
