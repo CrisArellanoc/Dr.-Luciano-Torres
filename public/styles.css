@@ -121,11 +121,34 @@ h2 { font-size: 28px; }
 }
 .month-line { margin-bottom: 9px; }
 .month-line::before { content: ""; width: 34px; border-top: 1px solid; }
-.date-actions { display: flex; align-items: center; width: fit-content; margin-top: 17px; border: 1px solid #fff9eb88; border-radius: 6px; }
+.date-bar { display: flex; flex-wrap: wrap; align-items: center; gap: clamp(12px, 3vw, 24px); margin-top: 17px; }
+.date-actions { display: flex; align-items: center; width: fit-content; border: 1px solid #fff9eb88; border-radius: 6px; }
+.local-clock { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; line-height: 1.2; text-shadow: 0 1px 4px #25130d; }
+.local-clock time { display: block; font-size: 19px; font-variant-numeric: tabular-nums; }
 .date-actions > button { min-height: 38px; color: inherit; border: 0; border-radius: 0; }
 .date-actions .button { position: relative; padding: 0 15px; }
 .date-actions .button::before { content: ""; position: absolute; inset: 9px 0; border-inline: 1px solid #fff9eb75; }
 .date-actions .icon-button { width: 45px; }
+.date-actions .button::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #a4ffcd;
+  box-shadow: 0 0 0 3px #69f6ae36, 0 0 11px 2px #61f2a892;
+  opacity: 0;
+}
+.date-actions [aria-current="date"]::after { opacity: 1; }
+.patient-filter { width: fit-content; margin: 16px 0 6px; }
+.doctor-cover::after { background: linear-gradient(100deg, #23140ee6, #30160b99 58%, #30160b22); }
+.doctor-cover h1 { font-size: clamp(39px, 5vw, 76px); text-wrap: balance; margin-block: 12px; }
+.doctor-cover p:last-child { font: 1.5rem var(--serif); }
+.doctor-bio { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 370px), 1fr)); gap: clamp(32px, 6vw, 90px); }
+.doctor-bio h2 { color: var(--primary); padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.record.doctor-bio dt { color: var(--rust); font-size: 1rem; font-weight: 600; margin-top: 22px; }
+.details-body [data-action="activity"] { margin-bottom: 14px; }
+.doctor-bio dd { line-height: 1.6; margin: 5px 0 0; }
+.certification { background: var(--mist); padding: 14px 18px; margin-top: 24px; color: var(--primary); line-height: 1.5; border-left: 3px solid var(--primary); }
 .date-actions > button:hover { background: #fff9eb33; }
 .date-actions > button:focus-visible { outline-color: white; }
 .directory-cover .mural { object-position: center 63%; }
@@ -585,7 +608,7 @@ dialog::backdrop { background: #19343468; }
   .cover h1 { font-size: clamp(44px, 12.6vw, 70px); }
   .month-line { font-size: 10px; gap: 9px; margin-bottom: 8px; }
   .month-line::before { width: 22px; }
-  .date-actions { margin-top: 13px; }
+  .date-bar { margin-top: 13px; }
   .date-actions .button { padding-inline: 10px; }
   .date-actions .icon-button { width: 39px; }
   .button { min-height: 39px; padding-inline: 12px; font-size: 13px; }

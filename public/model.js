@@ -7,6 +7,8 @@
     cancelled: 'Cancelada',
   }
   const durations = [15, 30, 45, 60, 90, 120]
+  // An open-ended visit reserves the minimum slot without recording an estimated end.
+  const reservedMinutes = (item) => item.duration ?? durations[0]
   const sites = {
     purisima: 'Secretaría de Salud de Guanajuato · Purísima del Rincón, Gto.',
     consultorio: 'Consultorio San Francisco del Rincón',
@@ -72,12 +74,21 @@
   function apply(state, command, { id, now = new Date() }) {
     if (!command || typeof command !== 'object') throw new ValidationError('La solicitud no es válida.')
     if (command.kind === 'site') return addSite(state, command.customSite, id)
+    if (command.kind === 'activity') {
+      const current = state.patients.find((p) => p.id === command.id)
+      if (!current || !['active', 'inactive'].includes(command.activity)) {
+        throw new ValidationError('Revisa el paciente y su estado.')
+      }
+      const patients = state.patients.map((p) => p === current ? { ...p, active: command.activity === 'active' } : p)
+      return { state: { ...state, patients }, id: current.id }
+    }
     if (command.kind === 'patient') {
       const existing = state.patients.find((patient) => patient.id === command.id)
       if (command.id && !existing) throw new ValidationError('El paciente ya no está disponible.')
       const optional = (key, label, length) => field(command[key] ?? existing?.[key] ?? '', label, length)
       const patient = {
         id: existing?.id ?? id,
+        active: existing?.active !== false,
         name: field(command.name, 'Nombre completo', 120, true),
         phone: field(command.phone, 'Teléfono', 40),
         email: field(command.email, 'Correo', 160),
@@ -134,14 +145,14 @@
       const patientId = command.patientId
       const date = field(command.date, 'Fecha', 10, true)
       const time = field(command.time, 'Hora', 5, true)
-      const duration = Number(command.duration)
+      const duration = command.duration === 'open' || command.duration === null ? null : Number(command.duration)
       if (!state.patients.some((p) => p.id === patientId) || (existing && existing.patientId !== patientId)) {
         throw new ValidationError('Selecciona un paciente válido.')
       }
       if (!validDate(date)) {
         throw new ValidationError('Selecciona una fecha válida.')
       }
-      if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time) || !durations.includes(duration) || minutes(time) + duration > 1440) {
+      if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time) || (duration !== null && !durations.includes(duration)) || minutes(time) + reservedMinutes({ duration }) > 1440) {
         throw new ValidationError('La hora y la duración deben quedar dentro del mismo día.')
       }
       if (!closed && !['pending', 'confirmed'].includes(command.status)) throw new ValidationError('Selecciona un estado válido.')
@@ -170,7 +181,7 @@
       const conflict = state.appointments.some((item) => {
         const otherStart = minutes(item.time)
         return item.id !== appointment.id && item.date === date && item.status !== 'cancelled'
-          && start < otherStart + item.duration && start + duration > otherStart
+          && start < otherStart + reservedMinutes(item) && start + reservedMinutes(appointment) > otherStart
       })
       if (conflict && appointment.status !== 'cancelled') throw new ValidationError('El horario coincide con otra cita del médico. Elige otra hora, incluso si cambias de sede.')
     } else {
@@ -214,7 +225,7 @@
     return { patients, appointments }
   }
 
-  const model = { sites, sexes, hands, age, states, durations, emptyState, calendarDate, dateKey, addDays, today, clock, minutes, timeAt, order, active, started, fold, surgeryReason, ValidationError, apply, demo }
+  const model = { sites, sexes, hands, age, states, durations, reservedMinutes, emptyState, calendarDate, dateKey, addDays, today, clock, minutes, timeAt, order, active, started, fold, surgeryReason, ValidationError, apply, demo }
   if (typeof module === 'object' && module.exports) module.exports = model
   else globalThis.Clinic = model
 })()

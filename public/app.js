@@ -4,6 +4,7 @@ const dialog = document.querySelector('#dialog')
 const toast = document.querySelector('#toast')
 const demoKey = 'luciano-torres-demo-v1'
 const icons = {
+  doctor: '<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2M12 16v5m-2.5-2.5h5"/>',
   location: '<path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M8 15h2m4 0h2m-8 3h2"/>',
@@ -34,6 +35,7 @@ let filter = 'all'
 let siteFilter = ''
 let agendaView = 'list'
 let search = ''
+let patientFilter = 'active'
 let toastTimer
 let returnFocus
 let dialogSaving = false
@@ -46,7 +48,8 @@ const cap = (value) => value[0].toUpperCase() + value.slice(1)
 const dateLabel = (iso, options) => new Intl.DateTimeFormat('es-MX', { ...options, timeZone: 'UTC' }).format(M.calendarDate(iso))
 const longDate = (iso) => cap(dateLabel(iso, { weekday: 'long', day: 'numeric', month: 'long' }))
 const monthLabel = (iso) => cap(dateLabel(iso + '-01', { month: 'long', year: 'numeric' }))
-const endTime = (appointment) => M.timeAt(M.minutes(appointment.time) + appointment.duration)
+const reservedUntil = (appointment) => M.timeAt(M.minutes(appointment.time) + M.reservedMinutes(appointment))
+const durationNotice = 'Las citas con duración sin definir solo reservan los primeros 15 minutos. Revisa la disponibilidad antes de agendar otra cita.'
 const dated = (date) => dateLabel(date, { day: 'numeric', month: 'short', year: 'numeric' })
 const locationName = (item) => escapeHtml(M.sites[item.site] || data.customSites?.[item.site] || 'Sede sin registrar')
 const shortSites = {
@@ -71,6 +74,7 @@ const brand = () => `<img class="brand-logo" src="assets/logo.png" alt="" width=
 const mural = '<img class="mural" src="assets/manos.webp" width="1600" height="1200" alt="" fetchpriority="high">'
 
 function route() {
+  if (location.hash === '#perfil') return { page: 'doctor' }
   const [, id] = location.hash.slice(1).split('/')
   if (location.hash.startsWith('#pacientes')) return { page: 'patients', patient: id ? person(id) : null }
   return { page: 'agenda' }
@@ -78,7 +82,7 @@ function route() {
 
 function go(hash) {
   if (location.hash !== hash) location.hash = hash
-  else render()
+  else refresh()
 }
 
 function showToast(message) {
@@ -90,7 +94,7 @@ function showToast(message) {
 
 function render() {
   const { page, patient } = route()
-  const current = page === 'agenda' ? 'Agenda' : 'Pacientes'
+  const current = { agenda: 'Agenda', patients: 'Pacientes', doctor: 'Perfil profesional' }[page]
   document.title = `${patient ? patient.name : current} · ${doctor}`
   shell.innerHTML = `
     <header class="masthead">
@@ -98,6 +102,7 @@ function render() {
       <nav aria-label="Navegación principal">
         <a href="#agenda" ${page === 'agenda' ? 'aria-current="page"' : ''}>${icon('calendar')}<span>Agenda</span></a>
         <a href="#pacientes" ${page === 'patients' ? 'aria-current="page"' : ''}>${icon('users')}<span>Pacientes</span></a>
+        <a href="#perfil" ${page === 'doctor' ? 'aria-current="page"' : ''}>${icon('doctor')}<span>Perfil</span></a>
       </nav>
       <div class="account">
         <span class="mode-tag">${mode === 'demo' ? '<i></i>Demostración' : icon('lock', 14) + 'Sesión privada'}</span>
@@ -105,7 +110,7 @@ function render() {
       </div>
     </header>
     <div class="workspace">
-      <main id="main" tabindex="-1">${page === 'agenda' ? agenda() : patient ? profile(patient) : directory()}</main>
+      <main id="main" tabindex="-1">${page === 'agenda' ? agenda() : page === 'doctor' ? doctorProfile() : patient ? profile(patient) : directory()}</main>
     </div>`
 }
 
@@ -158,7 +163,7 @@ function agenda() {
   const appointments = daily.filter(matchesSite)
   const displayed = filter === 'all' ? appointments : appointments.filter((item) => item.status === filter)
   const now = M.today() + M.clock()
-  const next = data.appointments.filter((item) => matchesSite(item) && M.active(item) && item.date + endTime(item) > now).sort(M.order)[0]
+  const next = data.appointments.filter((item) => matchesSite(item) && M.active(item) && item.date + reservedUntil(item) > now).sort(M.order)[0]
   return `
     <header class="cover">
       ${mural}
@@ -167,10 +172,15 @@ function agenda() {
           <span class="month-line">${monthLabel(day.slice(0, 7))}</span>
           ${cap(dateLabel(day, { weekday: 'long' }))} ${Number(day.slice(8))}
         </h1>
-        <div class="date-actions">
-          ${iconButton('prev-day', 'back', 'Día anterior')}
-          ${button('today', 'Hoy', '', 'secondary')}
-          ${iconButton('next-day', 'arrow', 'Día siguiente')}
+        <div class="date-bar">
+          <div class="date-actions">
+            ${iconButton('prev-day', 'back', 'Día anterior')}
+            ${button('today', 'Hoy', '', 'secondary')}
+            ${iconButton('next-day', 'arrow', 'Día siguiente')}
+          </div>
+          <div class="local-clock" title="Hora actual en Guanajuato">
+            ${icon('clock', 18)}<span>Hora actual<time id="current-time"></time></span>
+          </div>
         </div>
       </div>
     </header>
@@ -199,7 +209,7 @@ function hourlyView(daily, displayed) {
   const cancelled = displayed.filter((item) => item.status === 'cancelled')
   if (filter === 'cancelled') return appointmentList(cancelled)
   const first = Math.min(480, ...booked.map((item) => Math.floor(M.minutes(item.time) / 60) * 60))
-  const last = Math.max(1140, ...booked.map((item) => Math.ceil(M.minutes(endTime(item)) / 60) * 60))
+  const last = Math.max(1140, ...booked.map((item) => Math.ceil(M.minutes(reservedUntil(item)) / 60) * 60))
   const hours = []
   for (let minute = first; minute < last; minute += 60) {
     hours.push(`<div class="hour-line"><time>${M.timeAt(minute)}</time></div>`)
@@ -222,8 +232,8 @@ function hourlyView(daily, displayed) {
   for (const item of booked) {
     const start = M.minutes(item.time)
     addGap(start)
-    const position = `data-offset="${start - first}" data-length="${item.duration}"`
-    const range = item.time + ' – ' + endTime(item)
+    const position = `data-offset="${start - first}" data-length="${M.reservedMinutes(item)}"`
+    const range = item.time + (item.duration === null ? ' · Sin fin definido' : ' – ' + reservedUntil(item))
     if (displayed.includes(item)) {
       const name = escapeHtml(person(item.patientId).name)
       const label = `${range} · ${name} · ${locationName(item)} · ${M.states[item.status]}`
@@ -237,10 +247,11 @@ function hourlyView(daily, displayed) {
     } else {
       blocks.push(`<div class="hour-block busy" ${position}>${range} · Ocupado</div>`)
     }
-    cursor = start + item.duration
+    cursor = start + M.reservedMinutes(item)
   }
   addGap(last)
   return `<div class="hourly">
+    ${booked.some((item) => item.duration === null && M.active(item)) ? `<p class="no-matches">${durationNotice}</p>` : ''}
     ${!displayed.length && (filter !== 'all' || siteFilter) ? '<p class="no-matches">No hay citas que coincidan con los filtros.</p>' : ''}
     <div class="hour-grid" aria-label="Horario del día">${hours.join('')}${blocks.join('')}
       <time class="now-line" data-first="${first}" data-last="${last}" hidden></time>
@@ -254,7 +265,7 @@ function appointmentRow(item) {
   const dossier = 'Ver expediente de ' + escapeHtml(patient.name)
   return `<div class="appointment-row">
     <button type="button" class="visit" data-action="appointment" data-id="${escapeHtml(item.id)}">
-      <span class="appointment-time"><strong>${item.time}</strong><small>${endTime(item)}</small></span>
+      <span class="appointment-time"><strong>${item.time}</strong><small>${item.duration === null ? 'Sin definir' : reservedUntil(item)}</small></span>
       <span class="appointment-person"><strong>${escapeHtml(patient.name)}</strong><small>${escapeHtml(item.reason)}</small>${locationLine(item)}</span>
       ${pill(item.status)}
     </button>
@@ -300,6 +311,36 @@ function empty(glyph, title, hint) {
   return `<div class="empty"><span>${icon(glyph, 23)}</span><strong>${title}</strong><p>${hint}</p></div>`
 }
 
+function doctorProfile() {
+  return `<header class="cover doctor-cover">${mural}<div class="cover-inner">
+    <p class="month-line">Traumatología y ortopedia</p>
+    <h1>${doctor}</h1><p>Cirugía de mano y microcirugía</p>
+  </div></header>
+  <div class="record doctor-bio">
+    <section><h2>Formación médica</h2>
+      <dl>
+        <dt>Alta especialidad en cirugía de mano y microcirugía</dt>
+        <dd>Hospital Regional de Alta Especialidad del Bajío · UNAM</dd>
+        <dt>Especialidad en traumatología y ortopedia</dt>
+        <dd>Hospital General Dr. Manuel Gea González · UNAM<br>Jefe de residentes de ortopedia</dd>
+        <dt>Médico cirujano</dt>
+        <dd>Universidad Nacional Autónoma de México</dd>
+      </dl>
+      <p class="certification">Certificación del Consejo Mexicano de Ortopedia y Traumatología, A.C.<br>Junio de 2022 a junio de 2027</p>
+    </section>
+    <section><h2>Cirugía extramuros y docencia</h2>
+      <dl>
+        <dt>Mazatlán, Sinaloa · 2026</dt>
+        <dd>Cirujano invitado en la jornada de cirugía de lesiones de nervio periférico.</dd>
+        <dt>Jaltenango de la Paz, Chiapas · 2022 y 2023</dt>
+        <dd>Participó como fundador, coordinador y cirujano en las campañas de cirugía de mano en el Hospital Básico Comunitario Ángel Albino Corzo.</dd>
+        <dt>Purísima del Rincón, Guanajuato</dt>
+        <dd>Profesor de médicos internos de pregrado de la Universidad Quetzalcóatl en Irapuato en el Hospital General de Purísima del Rincón.</dd>
+      </dl>
+    </section>
+  </div>`
+}
+
 function directory() {
   return `<header class="cover directory-cover">${mural}<div class="cover-inner"><h1>Pacientes</h1></div></header>
     <section class="card directory-card" aria-label="Directorio de pacientes">
@@ -307,6 +348,10 @@ function directory() {
         <label class="search">${icon('search', 19)}<input type="search" id="patient-search" placeholder="Buscar por nombre, correo o teléfono" aria-label="Buscar pacientes" value="${escapeHtml(search)}"></label>
         <span id="patient-count" role="status"></span>
         ${button('new-patient', 'Nuevo paciente', 'plus')}
+      </div>
+      <div class="view-switch patient-filter" role="group" aria-label="Estado del paciente">
+        ${Object.entries({ active: 'Activos', inactive: 'Inactivos', all: 'Todos' }).map(([key, label]) =>
+          `<button type="button" data-action="patient-filter" data-id="${key}" aria-pressed="${key === patientFilter}">${label}</button>`).join('')}
       </div>
       <div id="patient-list"></div>
     </section>`
@@ -316,19 +361,22 @@ function renderDirectory() {
   const list = document.querySelector('#patient-list')
   if (!list) return
   const query = M.fold(search)
-  const matching = data.patients.filter((p) => M.fold([p.name, p.email, p.phone].join(' ')).includes(query))
+  const matching = data.patients
+    .filter((p) => patientFilter === 'all' || (p.active === false ? 'inactive' : 'active') === patientFilter)
+    .filter((p) => M.fold([p.name, p.email, p.phone].join(' ')).includes(query))
     .sort((a, b) => a.name.localeCompare(b.name, 'es-MX'))
   document.querySelector('#patient-count').textContent = `${matching.length} ${matching.length === 1 ? 'paciente' : 'pacientes'}`
   list.innerHTML = matching.length
     ? matching.map((patient) => {
       const completed = data.appointments.filter((item) => item.patientId === patient.id && item.status === 'completed').sort(M.order).at(-1)
       return `<a class="patient-row" href="#pacientes/${encodeURIComponent(patient.id)}">
-        ${avatar(patient)}<span class="appointment-person"><strong>${escapeHtml(patient.name)}</strong><small>${escapeHtml([demographics(patient), patient.phone || patient.email].filter(Boolean).join(' · ') || 'Ficha por completar')}</small></span>
+        ${avatar(patient)}<span class="appointment-person"><strong>${escapeHtml(patient.name)}</strong><small>${patient.active === false ? 'Inactivo · ' : ''}${escapeHtml([demographics(patient), patient.phone || patient.email].filter(Boolean).join(' · ') || 'Ficha por completar')}</small></span>
         <span class="patient-last">${completed ? 'Última consulta · ' + dated(completed.date) : 'Sin consultas completadas'}</span>
         <span class="row-arrow">${icon('right', 17)}</span>
       </a>`
     }).join('')
-    : empty('users', search.trim() ? 'Sin resultados' : 'Aún no hay pacientes', search.trim() ? 'Prueba con otro nombre o dato de contacto.' : 'Registra un paciente para empezar a agendar sus citas.')
+    : data.patients.length ? empty('users', 'Sin pacientes en esta vista', 'Prueba con otra búsqueda o selecciona Todos.')
+      : empty('users', 'Aún no hay pacientes', 'Registra un paciente para empezar a agendar sus citas.')
 }
 
 function fact(label, value) {
@@ -363,12 +411,12 @@ function consultationNotes(item) {
 
 function profile(patient) {
   const own = data.appointments.filter((item) => item.patientId === patient.id).sort(M.order)
-  const upcoming = own.filter((item) => M.active(item) && item.date + endTime(item) > M.today() + M.clock())
+  const upcoming = own.filter((item) => M.active(item) && item.date + (item.duration === null ? '24:00' : reservedUntil(item)) > M.today() + M.clock())
   const history = own.filter((item) => !upcoming.includes(item)).reverse()
   return `<div class="record">
     <a class="back-link" href="#pacientes">${icon('back', 17)}Pacientes</a>
     <header class="profile-hero">
-      <div class="profile-identity"><p>Expediente del paciente</p><h1>${escapeHtml(patient.name)}</h1></div>
+      <div class="profile-identity"><p>Expediente · Paciente ${patient.active === false ? 'inactivo' : 'activo'}</p><h1>${escapeHtml(patient.name)}</h1></div>
       <div class="profile-actions">${button('edit-patient', 'Editar ficha', 'edit', 'secondary', patient.id)}${button('new-appointment', 'Nueva cita', 'plus', 'primary', patient.id)}</div>
     </header>
     ${clinicalSummary(patient, own.filter((item) => item.status === 'completed'))}
@@ -390,6 +438,7 @@ function profile(patient) {
       </div>
       <section class="card record-card patient-details"><header class="card-heading"><div><h2>Ficha del paciente</h2></div></header>
         <div class="details-body">
+          ${button('activity', patient.active === false ? 'Reactivar paciente' : 'Marcar como inactivo', '', 'secondary', patient.id)}
           <div class="contact">${icon('phone', 19)}<div><small>Teléfono</small><strong>${escapeHtml(patient.phone || 'Sin registrar')}</strong></div></div>
           <div class="contact">${icon('mail', 19)}<div><small>Correo</small><strong>${escapeHtml(patient.email || 'Sin registrar')}</strong></div></div>
           <dl class="personal-facts">${fact('Fecha de nacimiento', patient.birth ? dated(patient.birth) : '')}${fact('Ocupación', patient.occupation)}
@@ -402,16 +451,32 @@ function profile(patient) {
 }
 
 function updateClockLine() {
+  const clock = document.querySelector('#current-time')
+  if (!clock) return
+  const time = M.clock()
+  clock.textContent = time
+  const today = document.querySelector('[data-action="today"]')
+  if (today) {
+    if (day === M.today()) today.setAttribute('aria-current', 'date')
+    else today.removeAttribute('aria-current')
+  }
   const line = document.querySelector('.now-line')
   if (!line) return
-  const time = M.clock()
   const minute = M.minutes(time)
   const first = Number(line.dataset.first)
   line.hidden = day !== M.today() || minute < first || minute >= Number(line.dataset.last)
   line.textContent = time
   line.style.top = 'calc(var(--minute) * ' + (minute - first) + ')'
 }
-setInterval(updateClockLine, 30000)
+let clockTimer
+function syncClock() {
+  clearTimeout(clockTimer)
+  updateClockLine()
+  clockTimer = setTimeout(syncClock, 60000 - Date.now() % 60000)
+}
+document.addEventListener('visibilitychange', syncClock)
+window.addEventListener('pageshow', syncClock)
+syncClock()
 
 function refresh() {
   render()
@@ -497,19 +562,20 @@ function appointmentForm(existing, patientId, slot) {
   const selected = patientId || ''
   const date = existing?.date || (route().page === 'agenda' ? day : M.today())
   const site = existing ? existing.site : route().page === 'agenda' ? siteFilter : ''
-  const duration = existing?.duration || slot?.duration || 30
+  const duration = existing?.duration === null ? 'open' : existing?.duration || slot?.duration || 30
   const surgical = existing && isSurgery(existing)
   openDialog(existing ? 'Editar cita' : 'Nueva cita', form('appointment', existing?.id, `
     ${existing ? `<input type="hidden" name="patientId" value="${escapeHtml(patient.id)}"><div class="field"><span>Paciente</span><p class="static-field">${escapeHtml(patient.name)}</p></div>`
       : `<label class="field"><span>Paciente</span><select name="patientId" required autofocus>${option('', 'Selecciona un paciente', selected)}
-        ${[...data.patients].sort((a, b) => a.name.localeCompare(b.name, 'es-MX')).map((item) => option(item.id, item.name, selected)).join('')}</select></label>`}
+        ${[...data.patients].sort((a, b) => a.name.localeCompare(b.name, 'es-MX')).map((item) => option(item.id, item.name + (item.active === false ? ' · Inactivo' : ''), selected)).join('')}</select></label>`}
     <label class="field"><span>Sede de la cita</span><select name="site" required>${siteOptions(site, 'Selecciona una sede')}</select></label>
     ${customSiteInput(true)}
     <div class="form-grid">${input('Fecha', 'date', date, 'type="date" min="1900-01-01" max="9999-12-31" required')}${input('Hora (Centro de México)', 'time', existing?.time || slot?.time || '09:00', 'type="time" required' + (existing ? ' autofocus' : ''))}</div>
     <div class="form-grid">
-      <label class="field"><span>Duración</span><select name="duration">${M.durations.map((value) => option(value, value + ' min', duration)).join('')}</select></label>
+      <label class="field"><span>Duración</span><select name="duration" aria-describedby="duration-note">${M.durations.map((value) => option(value, value + ' min', duration)).join('')}${option('open', 'No definido', duration)}</select></label>
       <label class="field"><span>Estado</span><select name="status">${(existing && !M.active(existing) ? [existing.status] : ['pending', 'confirmed']).map((key) => option(key, M.states[key], existing?.status || 'pending')).join('')}</select></label>
     </div>
+    <p class="dialog-hint" id="duration-note" ${duration === 'open' ? '' : 'hidden'}>${durationNotice}</p>
     ${input('Motivo de la consulta', 'reason', existing?.reason, 'required maxlength="160" placeholder="Por ejemplo, consulta de seguimiento"')}
     <div class="ug-settings">
       <label><input type="checkbox" name="surgery" value="yes" ${surgical ? 'checked' : ''}> Generar PDF de cirugía y egreso · Red Médica UG</label>
@@ -578,7 +644,7 @@ function appointmentDetail(item) {
   openDialog('Detalle de la cita', `
     <div class="detail-person">${avatar(patient)}<div><strong>${escapeHtml(patient.name)}</strong><small>${escapeHtml(demographics(patient))}</small><a href="#pacientes/${encodeURIComponent(patient.id)}" data-action="open-profile">Ver expediente ${icon('arrow', 15)}</a></div>${pill(item.status)}</div>
     <div class="detail-line">${icon('calendar', 19)}<span>${longDate(item.date)} de ${item.date.slice(0, 4)}</span></div>
-    <div class="detail-line">${icon('clock', 19)}<span>${item.time}–${endTime(item)} · ${item.duration} min</span></div>
+    <div class="detail-line">${icon('clock', 19)}<span>${item.time}${item.duration === null ? ' · Duración sin definir' : '–' + reservedUntil(item) + ' · ' + item.duration + ' min'}</span></div>
     <div class="detail-line">${icon('location', 19)}<span>${locationName(item)}</span></div>
     <div class="detail-text"><h3>Motivo de la consulta</h3><p>${escapeHtml(item.reason)}</p></div>
     ${consultationNotes(item)}
@@ -722,6 +788,13 @@ document.addEventListener('submit', async (event) => {
       return
     }
     const id = await save({ ...values, kind, id: element.dataset.id })
+    if (kind === 'activity') {
+      showToast(values.activity === 'active' ? 'Paciente reactivado' : 'Paciente marcado como inactivo')
+    }
+    if (kind === 'patient' && !element.dataset.id) {
+      patientFilter = 'active'
+      search = ''
+    }
     dialog.close()
     if (kind === 'site') {
       siteFilter = id
@@ -772,6 +845,19 @@ document.addEventListener('click', async (event) => {
     case 'cancel-appointment': if (item) changeStatus(item, 'cancelled'); break
     case 'complete-appointment': if (item) changeStatus(item, 'completed'); break
     case 'new-patient': patientForm(); break
+    case 'patient-filter':
+      patientFilter = id
+      document.querySelectorAll('[data-action="patient-filter"]').forEach((tab) => tab.setAttribute('aria-pressed', String(tab === target)))
+      renderDirectory()
+      break
+    case 'activity': {
+      const patient = person(id)
+      const next = patient.active === false ? 'active' : 'inactive'
+      openDialog(target.textContent, form('activity', id, `
+        <input type="hidden" name="activity" value="${next}">
+        <p>${escapeHtml(patient.name)} pasará a la lista de pacientes ${next === 'active' ? 'activos' : 'inactivos'}. Se conservarán todas sus citas y su historial.</p>`, target.textContent))
+      break
+    }
     case 'edit-patient': patientForm(person(id)); break
     case 'patient-for-appointment': patientForm(null, true, id); break
     case 'open-profile':
@@ -816,6 +902,7 @@ document.addEventListener('click', async (event) => {
         await api('logout', {})
         data = M.emptyState()
         search = ''
+        patientFilter = 'active'
         auth('login')
       } catch { showToast('No se pudo cerrar la sesión. Vuelve a intentarlo.') }
       finally { target.disabled = false }
@@ -827,6 +914,9 @@ document.addEventListener('click', async (event) => {
 })
 
 document.addEventListener('change', (event) => {
+  if (event.target.name === 'duration') {
+    dialog.querySelector('#duration-note').hidden = event.target.value !== 'open'
+  }
   if (event.target.name === 'site') {
     const custom = event.target.value === 'custom'
     const field = dialog.querySelector('.custom-site')

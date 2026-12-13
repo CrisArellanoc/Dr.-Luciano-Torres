@@ -23,7 +23,7 @@ async function surgeryPDF(patient, visit, physician) {
     Fecha_cirugia_Mes: month,
     Fecha_cirugia_Anio: year,
     Hora_cirugia: visit.time,
-    Tiempo_estimado_cirugia: visit.duration + ' min',
+    Tiempo_estimado_cirugia: visit.duration == null ? '' : visit.duration + ' min',
     Cirugia_programada: visit.reason,
     Diagnostico_preoperatorio: visit.preop,
     Hospital: visit.hospital,
