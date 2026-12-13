@@ -4,6 +4,8 @@ const dialog = document.querySelector('#dialog')
 const toast = document.querySelector('#toast')
 const demoKey = 'luciano-torres-demo-v1'
 const icons = {
+  location: '<path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h1M3 12h1M3 18h1"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M8 15h2m4 0h2m-8 3h2"/>',
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/><circle cx="9" cy="7" r="4"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -29,6 +31,8 @@ let day = M.today()
 let month = day.slice(0, 7)
 let calendarOpen = false
 let filter = 'all'
+let siteFilter = ''
+let agendaView = 'list'
 let search = ''
 let toastTimer
 let returnFocus
@@ -41,9 +45,22 @@ const initial = (name) => name.trim().split(/\s+/).slice(0, 2).map((part) => par
 const cap = (value) => value[0].toUpperCase() + value.slice(1)
 const dateLabel = (iso, options) => new Intl.DateTimeFormat('es-MX', { ...options, timeZone: 'UTC' }).format(M.calendarDate(iso))
 const longDate = (iso) => cap(dateLabel(iso, { weekday: 'long', day: 'numeric', month: 'long' }))
-const shortDate = (iso) => dateLabel(iso, { day: 'numeric', month: 'short' }).replace('.', '')
 const monthLabel = (iso) => cap(dateLabel(iso + '-01', { month: 'long', year: 'numeric' }))
 const endTime = (appointment) => M.timeAt(M.minutes(appointment.time) + appointment.duration)
+const dated = (date) => dateLabel(date, { day: 'numeric', month: 'short', year: 'numeric' })
+const locationName = (item) => M.sites[item.site] || 'Sede sin registrar'
+const shortSites = {
+  purisima: 'Salud · Purísima del Rincón',
+  consultorio: 'Consultorio · San Francisco',
+  medimac: 'Medimac Guanajuato',
+  aranda: 'Aranda · Puerto Interior',
+}
+function locationLine(item) {
+  const full = locationName(item)
+  return `<span class="location" title="${full}">${icon('location', 14)}<span class="full-site">${full}</span><span class="short-site">${shortSites[item.site] || full}</span></span>`
+}
+const matchesSite = (item) => !siteFilter || (item.site || 'unknown') === siteFilter
+const demographics = (patient) => [M.age(patient.birth), patient.sex].filter(Boolean).join(' · ')
 const pill = (status) => `<span class="pill ${status}"><i></i>${M.states[status]}</span>`
 const avatar = (patient) => `<span class="avatar" aria-hidden="true">${escapeHtml(initial(patient.name))}</span>`
 const option = (value, label, selected) => `<option value="${escapeHtml(value)}" ${String(value) === String(selected) ? 'selected' : ''}>${escapeHtml(label)}</option>`
@@ -109,10 +126,31 @@ function statusFilters(appointments) {
   </div>`
 }
 
+function siteOptions(selected, placeholder) {
+  return option('', placeholder, selected) + Object.entries(M.sites).map(([key, name]) => option(key, name, selected)).join('')
+}
+
+function agendaTools() {
+  return `<div class="agenda-tools">
+    <div class="view-switch" role="group" aria-label="Vista de agenda">
+      <button type="button" data-action="view" data-id="list" aria-pressed="${agendaView === 'list'}">${icon('list', 17)}Lista</button>
+      <button type="button" data-action="view" data-id="hours" aria-pressed="${agendaView === 'hours'}">${icon('clock', 17)}Por hora</button>
+    </div>
+    <label class="site-filter">${icon('location', 16)}
+      <select id="site-filter" aria-label="Filtrar por sede" title="${M.sites[siteFilter] || 'Filtrar por sede'}">
+        ${siteOptions(siteFilter, 'Todas las sedes')}
+        ${data.appointments.some((item) => !item.site) || siteFilter === 'unknown' ? option('unknown', 'Sede sin registrar', siteFilter) : ''}
+      </select>
+    </label>
+  </div>`
+}
+
 function agenda() {
-  const appointments = data.appointments.filter((item) => item.date === day).sort(M.order)
+  const daily = data.appointments.filter((item) => item.date === day).sort(M.order)
+  const appointments = daily.filter(matchesSite)
   const displayed = filter === 'all' ? appointments : appointments.filter((item) => item.status === filter)
-  const next = data.appointments.filter((item) => M.active(item) && item.date + endTime(item) > M.today() + M.clock()).sort(M.order)[0]
+  const now = M.today() + M.clock()
+  const next = data.appointments.filter((item) => matchesSite(item) && M.active(item) && item.date + endTime(item) > now).sort(M.order)[0]
   return `
     <header class="cover">
       ${mural}
@@ -134,12 +172,70 @@ function agenda() {
           <h2 id="day-title">Citas del día</h2>
           ${button('new-appointment', 'Nueva cita', 'plus')}
         </header>
+        ${agendaTools()}
         ${statusFilters(appointments)}
-        ${displayed.length ? `<div class="appointment-list">${displayed.map(appointmentRow).join('')}</div>`
-          : empty('calendar', appointments.length ? 'Sin citas con este estado' : 'No hay citas para este día', appointments.length ? 'Elige otro estado para ver más citas.' : 'Selecciona otra fecha o agenda una cita.') }
+        ${agendaView === 'hours' ? hourlyView(daily, displayed) : appointmentList(displayed)}
       </section>
       <aside class="agenda-aside">${calendar()}${nextCard(next)}</aside>
     </div>`
+}
+
+function appointmentList(items) {
+  if (items.length) return `<div class="appointment-list">${items.map(appointmentRow).join('')}</div>`
+  if (filter !== 'all' || siteFilter) return empty('calendar', 'Sin citas para estos filtros', 'Prueba con otra sede, fecha o estado.')
+  return empty('calendar', 'No hay citas para este día', 'Selecciona otra fecha o agenda una cita.')
+}
+
+function hourlyView(daily, displayed) {
+  const booked = daily.filter((item) => item.status !== 'cancelled')
+  const cancelled = displayed.filter((item) => item.status === 'cancelled')
+  if (filter === 'cancelled') return appointmentList(cancelled)
+  const first = Math.min(480, ...booked.map((item) => Math.floor(M.minutes(item.time) / 60) * 60))
+  const last = Math.max(1140, ...booked.map((item) => Math.ceil(M.minutes(endTime(item)) / 60) * 60))
+  const hours = []
+  for (let minute = first; minute < last; minute += 60) {
+    hours.push(`<div class="hour-line"><time>${M.timeAt(minute)}</time></div>`)
+  }
+  // Filtered visits still occupy the doctor's time across all locations.
+  const blocks = []
+  let cursor = first
+  function addGap(until) {
+    for (let start = cursor; start + 15 <= until;) {
+      const gap = until - start
+      const time = M.timeAt(start)
+      const toHalfHour = 30 - start % 30
+      const length = Math.min(gap, toHalfHour < 15 ? toHalfHour + 30 : toHalfHour)
+      blocks.push(`<button type="button" class="hour-block free-time" data-action="slot" data-id="${time}"
+        data-offset="${start - first}" data-length="${length}" aria-label="Agendar a las ${time}, libre hasta las ${M.timeAt(until)}">
+        ${icon('plus', 15)}<span>${time} · Agendar cita</span></button>`)
+      start += length
+    }
+  }
+  for (const item of booked) {
+    const start = M.minutes(item.time)
+    addGap(start)
+    const position = `data-offset="${start - first}" data-length="${item.duration}"`
+    const range = item.time + ' – ' + endTime(item)
+    if (displayed.includes(item)) {
+      const name = escapeHtml(person(item.patientId).name)
+      const label = `${range} · ${name} · ${locationName(item)} · ${M.states[item.status]}`
+      blocks.push(`<button type="button" class="hour-block scheduled ${item.status}" ${position} data-action="appointment"
+        data-id="${escapeHtml(item.id)}" title="${label}" aria-label="${label}">
+        <span class="event-title"><time>${range}</time><strong>${name}</strong>${pill(item.status)}</span>
+        ${locationLine(item)}
+        ${item.duration >= 45 ? `<span class="event-reason">${escapeHtml(item.reason)}</span>` : ''}
+      </button>`)
+    } else {
+      blocks.push(`<div class="hour-block busy" ${position}>${range} · Ocupado</div>`)
+    }
+    cursor = start + item.duration
+  }
+  addGap(last)
+  return `<div class="hourly">
+    ${!displayed.length && (filter !== 'all' || siteFilter) ? '<p class="no-matches">No hay citas que coincidan con los filtros.</p>' : ''}
+    <div class="hour-grid" aria-label="Horario del día">${hours.join('')}${blocks.join('')}</div>
+    ${cancelled.length ? `<h3>Canceladas</h3>${appointmentList(cancelled)}` : ''}
+  </div>`
 }
 
 function appointmentRow(item) {
@@ -148,7 +244,7 @@ function appointmentRow(item) {
   return `<div class="appointment-row">
     <button type="button" class="visit" data-action="appointment" data-id="${escapeHtml(item.id)}">
       <span class="appointment-time"><strong>${item.time}</strong><small>${endTime(item)}</small></span>
-      <span class="appointment-person"><strong>${escapeHtml(patient.name)}</strong><small>${escapeHtml(item.reason)}</small></span>
+      <span class="appointment-person"><strong>${escapeHtml(patient.name)}</strong><small>${escapeHtml(item.reason)}</small>${locationLine(item)}</span>
       ${pill(item.status)}
     </button>
     <a class="dossier" href="#pacientes/${encodeURIComponent(patient.id)}" aria-label="${dossier}" title="${dossier}">${icon('file', 19)}</a>
@@ -163,7 +259,7 @@ function calendar() {
   const dayCount = (end - M.calendarDate(start)) / 86_400_000
   const dates = Array.from({ length: Math.ceil(dayCount / 7) * 7 }, (_, index) => M.addDays(start, index))
   const currentDay = M.today()
-  const marked = new Set(data.appointments.filter((item) => item.status !== 'cancelled').map((item) => item.date))
+  const marked = new Set(data.appointments.filter((item) => matchesSite(item) && item.status !== 'cancelled').map((item) => item.date))
   return `<section id="calendar" class="calendar-card" aria-labelledby="calendar-title">
     <div class="calendar-month">
       <h2 id="calendar-title">${monthLabel(month)}</h2><div>
@@ -182,6 +278,7 @@ function nextCard(next) {
     <span class="next-label">${icon('clock', 16)}Próxima cita</span>
     <strong>${escapeHtml(person(next.patientId).name)}</strong>
     <span>${longDate(next.date)} · ${next.time}</span>
+    ${locationLine(next)}
     <span class="row-arrow">${icon('arrow', 23)}</span>
   </button>`
 }
@@ -213,12 +310,42 @@ function renderDirectory() {
     ? matching.map((patient) => {
       const completed = data.appointments.filter((item) => item.patientId === patient.id && item.status === 'completed').sort(M.order).at(-1)
       return `<a class="patient-row" href="#pacientes/${encodeURIComponent(patient.id)}">
-        ${avatar(patient)}<span class="appointment-person"><strong>${escapeHtml(patient.name)}</strong><small>${escapeHtml(patient.email || patient.phone || 'Sin datos de contacto')}</small></span>
-        <span class="patient-last">${completed ? 'Última consulta · ' + shortDate(completed.date) : 'Sin consultas completadas'}</span>
+        ${avatar(patient)}<span class="appointment-person"><strong>${escapeHtml(patient.name)}</strong><small>${escapeHtml([demographics(patient), patient.phone || patient.email].filter(Boolean).join(' · ') || 'Ficha por completar')}</small></span>
+        <span class="patient-last">${completed ? 'Última consulta · ' + dated(completed.date) : 'Sin consultas completadas'}</span>
         <span class="row-arrow">${icon('right', 17)}</span>
       </a>`
     }).join('')
     : empty('users', search.trim() ? 'Sin resultados' : 'Aún no hay pacientes', search.trim() ? 'Prueba con otro nombre o dato de contacto.' : 'Registra un paciente para empezar a agendar sus citas.')
+}
+
+function fact(label, value) {
+  return `<div><dt>${label}</dt><dd>${escapeHtml(value || 'Sin registrar')}</dd></div>`
+}
+
+function clinicalSummary(patient, completed) {
+  const last = completed.at(-1)
+  return `<dl class="patient-facts">
+    ${fact('Edad', M.age(patient.birth))}
+    ${fact('Sexo', patient.sex)}
+    ${fact('Mano dominante', patient.hand)}
+    ${fact('Consultas realizadas', String(completed.length))}
+    ${fact('Última consulta', last ? dated(last.date) : 'Sin consultas')}
+  </dl>
+  <section class="clinical-summary">
+    <header class="card-heading"><h2>Resumen clínico</h2></header>
+    <dl class="clinical-fields">
+      ${fact('Estado de salud' + (patient.healthDate ? ' · ' + dated(patient.healthDate) : ''), patient.health)}
+      ${fact('Alergias', patient.allergies)}
+      ${fact('Medicamentos actuales', patient.medication)}
+      ${fact('Antecedentes y cirugías', patient.background)}
+    </dl>
+  </section>`
+}
+
+function consultationNotes(item) {
+  return [['Diagnóstico', item.diagnosis], ['Nota de la consulta', item.note], ['Plan y seguimiento', item.plan]]
+    .filter(([, value]) => value)
+    .map(([name, value]) => `<p class="record-note"><strong>${name}</strong> ${escapeHtml(value)}</p>`).join('')
 }
 
 function profile(patient) {
@@ -231,19 +358,20 @@ function profile(patient) {
       <div class="profile-identity"><p>Expediente del paciente</p><h1>${escapeHtml(patient.name)}</h1></div>
       <div class="profile-actions">${button('edit-patient', 'Editar ficha', 'edit', 'secondary', patient.id)}${button('new-appointment', 'Nueva cita', 'plus', 'primary', patient.id)}</div>
     </header>
+    ${clinicalSummary(patient, own.filter((item) => item.status === 'completed'))}
     <div class="profile-grid">
       <div class="profile-main">
         <section class="card record-card"><header class="card-heading"><div><h2>Historial de consultas</h2><p>De la más reciente a la más antigua</p></div><span class="subtle-icon">${icon('file')}</span></header>
           ${history.length ? `<div class="timeline">${history.map((item) => `
             <article class="timeline-entry"><span class="timeline-icon">${icon(item.status === 'completed' ? 'check' : 'calendar', 19)}</span>
-              <div><p class="timeline-date">${cap(shortDate(item.date))} ${item.date.slice(0, 4)} · ${item.time}</p>
+              <div><p class="timeline-date">${dated(item.date)} · ${item.time}</p>
                 <button type="button" class="text-button timeline-title" data-action="appointment" data-id="${escapeHtml(item.id)}">${escapeHtml(item.reason)}</button>
-                ${item.note ? `<p class="record-note">${escapeHtml(item.note)}</p>` : ''}</div>${pill(item.status)}
+                ${locationLine(item)}${consultationNotes(item)}</div>${pill(item.status)}
             </article>`).join('')}</div>` : empty('file', 'Sin consultas en el historial', 'Las citas completadas, canceladas o pasadas aparecerán aquí.')}
         </section>
         <section class="card record-card"><header class="card-heading"><div><h2>Próximas citas</h2></div></header>
           ${upcoming.length ? upcoming.map((item) => `<button type="button" class="upcoming-row" data-action="appointment" data-id="${escapeHtml(item.id)}">
-            ${icon('calendar', 19)}<span><strong>${escapeHtml(item.reason)}</strong><small>${longDate(item.date)} · ${item.time}</small></span>${pill(item.status)}
+            ${icon('calendar', 19)}<span><strong>${escapeHtml(item.reason)}</strong><small>${longDate(item.date)} de ${item.date.slice(0, 4)} · ${item.time}</small>${locationLine(item)}</span>${pill(item.status)}
           </button>`).join('') : empty('calendar', 'Sin citas próximas', 'Las citas activas de este paciente aparecerán aquí.')}
         </section>
       </div>
@@ -251,7 +379,7 @@ function profile(patient) {
         <div class="details-body">
           <div class="contact">${icon('phone', 19)}<div><small>Teléfono</small><strong>${escapeHtml(patient.phone || 'Sin registrar')}</strong></div></div>
           <div class="contact">${icon('mail', 19)}<div><small>Correo</small><strong>${escapeHtml(patient.email || 'Sin registrar')}</strong></div></div>
-          <div class="background"><h3>Antecedentes</h3><p>${escapeHtml(patient.background || 'Sin antecedentes registrados.')}</p></div>
+          <dl class="personal-facts">${fact('Fecha de nacimiento', patient.birth ? dated(patient.birth) : '')}${fact('Ocupación', patient.occupation)}</dl>
         </div>
       </section>
     </div></div>`
@@ -260,6 +388,10 @@ function profile(patient) {
 function refresh() {
   render()
   renderDirectory()
+  document.querySelectorAll('.hour-block').forEach((block) => {
+    block.style.top = 'calc(var(--minute) * ' + block.dataset.offset + ')'
+    block.style.height = 'calc(var(--minute) * ' + block.dataset.length + ' - 3px)'
+  })
 }
 
 function openDialog(title, content) {
@@ -282,31 +414,55 @@ function form(kind, id, content, label) {
   </form>`
 }
 
-function patientForm(patient, forAppointment = false) {
+function dropdown(label, name, choices, value) {
+  return `<label class="field"><span>${label}</span><select name="${name}">${option('', 'Sin registrar', value)}
+    ${choices.map((choice) => option(choice, choice, value)).join('')}</select></label>`
+}
+
+function notesField(label, name, value, limit, placeholder = '') {
+  return `<label class="field"><span>${label}</span><textarea name="${name}" maxlength="${limit}" rows="2" placeholder="${placeholder}">${escapeHtml(value)}</textarea></label>`
+}
+
+function patientForm(patient, forAppointment = false, time = '') {
   openDialog(patient ? 'Editar ficha' : 'Nuevo paciente', form('patient', patient?.id, `
-    ${forAppointment ? '<input type="hidden" name="forAppointment" value="yes">' : ''}
+    ${forAppointment ? `<input type="hidden" name="forAppointment" value="${time || '09:00'}">` : ''}
     ${input('Nombre completo', 'name', patient?.name, 'required maxlength="120" autocomplete="off" autofocus')}
+    <div class="form-grid">
+      ${input('Fecha de nacimiento', 'birth', patient?.birth, `type="date" min="1900-01-01" max="${M.today()}"`)}
+      ${dropdown('Sexo', 'sex', M.sexes, patient?.sex)}
+      ${dropdown('Mano dominante', 'hand', M.hands, patient?.hand)}
+      ${input('Ocupación', 'occupation', patient?.occupation, 'maxlength="120"')}
+    </div>
     <div class="form-grid">${input('Teléfono', 'phone', patient?.phone, 'type="tel" maxlength="40"')}${input('Correo electrónico', 'email', patient?.email, 'type="email" maxlength="160"')}</div>
-    <label class="field"><span>Antecedentes</span><textarea name="background" maxlength="4000" rows="4" placeholder="Alergias, antecedentes o información pertinente">${escapeHtml(patient?.background)}</textarea></label>
+    <h3 class="form-section">Resumen clínico</h3>
+    ${notesField('Estado de salud', 'health', patient?.health, 1500, 'Situación actual, síntomas y evolución')}
+    <div class="form-grid">
+      ${notesField('Alergias', 'allergies', patient?.allergies, 1000)}
+      ${notesField('Medicamentos actuales', 'medication', patient?.medication, 1500)}
+    </div>
+    ${notesField('Antecedentes y cirugías', 'background', patient?.background, 4000, 'Enfermedades, lesiones y operaciones previas')}
   `, 'Guardar paciente'))
 }
 
-function appointmentForm(existing, patientId) {
+function appointmentForm(existing, patientId, slot) {
   if (!data.patients.length) {
     openDialog('Nueva cita', `<p class="dialog-hint">Registra un paciente para poder agendar su cita.</p>
-      <div class="dialog-actions">${button('close', 'Cerrar', '', 'secondary')}${button('patient-for-appointment', 'Registrar paciente', 'plus')}</div>`)
+      <div class="dialog-actions">${button('close', 'Cerrar', '', 'secondary')}${button('patient-for-appointment', 'Registrar paciente', 'plus', 'primary', slot?.time)}</div>`)
     return
   }
   const patient = existing ? person(existing.patientId) : null
   const selected = patientId || ''
   const date = existing?.date || (route().page === 'agenda' ? day : M.today())
+  const site = existing ? existing.site : route().page === 'agenda' ? siteFilter : ''
+  const duration = existing?.duration || slot?.duration || 30
   openDialog(existing ? 'Editar cita' : 'Nueva cita', form('appointment', existing?.id, `
     ${existing ? `<input type="hidden" name="patientId" value="${escapeHtml(patient.id)}"><div class="field"><span>Paciente</span><p class="static-field">${escapeHtml(patient.name)}</p></div>`
       : `<label class="field"><span>Paciente</span><select name="patientId" required autofocus>${option('', 'Selecciona un paciente', selected)}
         ${[...data.patients].sort((a, b) => a.name.localeCompare(b.name, 'es-MX')).map((item) => option(item.id, item.name, selected)).join('')}</select></label>`}
-    <div class="form-grid">${input('Fecha', 'date', date, 'type="date" min="1900-01-01" max="9999-12-31" required')}${input('Hora (Centro de México)', 'time', existing?.time || '09:00', 'type="time" required' + (existing ? ' autofocus' : ''))}</div>
+    <label class="field"><span>Sede de la cita</span><select name="site" required>${siteOptions(site, 'Selecciona una sede')}</select></label>
+    <div class="form-grid">${input('Fecha', 'date', date, 'type="date" min="1900-01-01" max="9999-12-31" required')}${input('Hora (Centro de México)', 'time', existing?.time || slot?.time || '09:00', 'type="time" required' + (existing ? ' autofocus' : ''))}</div>
     <div class="form-grid">
-      <label class="field"><span>Duración</span><select name="duration">${M.durations.map((duration) => option(duration, duration + ' min', existing?.duration || 30)).join('')}</select></label>
+      <label class="field"><span>Duración</span><select name="duration">${M.durations.map((value) => option(value, value + ' min', duration)).join('')}</select></label>
       <label class="field"><span>Estado</span><select name="status">${['pending', 'confirmed'].map((key) => option(key, M.states[key], existing?.status || 'pending')).join('')}</select></label>
     </div>
     ${input('Motivo de la consulta', 'reason', existing?.reason, 'required maxlength="160" placeholder="Por ejemplo, consulta de seguimiento"')}
@@ -318,11 +474,12 @@ function appointmentDetail(item) {
   const patient = person(item.patientId)
   const canEdit = M.active(item)
   openDialog('Detalle de la cita', `
-    <div class="detail-person">${avatar(patient)}<div><strong>${escapeHtml(patient.name)}</strong><a href="#pacientes/${encodeURIComponent(patient.id)}" data-action="open-profile">Ver expediente ${icon('arrow', 15)}</a></div>${pill(item.status)}</div>
+    <div class="detail-person">${avatar(patient)}<div><strong>${escapeHtml(patient.name)}</strong><small>${escapeHtml(demographics(patient))}</small><a href="#pacientes/${encodeURIComponent(patient.id)}" data-action="open-profile">Ver expediente ${icon('arrow', 15)}</a></div>${pill(item.status)}</div>
     <div class="detail-line">${icon('calendar', 19)}<span>${longDate(item.date)} de ${item.date.slice(0, 4)}</span></div>
     <div class="detail-line">${icon('clock', 19)}<span>${item.time}–${endTime(item)} · ${item.duration} min</span></div>
+    <div class="detail-line">${icon('location', 19)}<span>${locationName(item)}</span></div>
     <div class="detail-text"><h3>Motivo de la consulta</h3><p>${escapeHtml(item.reason)}</p></div>
-    ${item.note ? `<div class="detail-text"><h3>Nota de la consulta</h3><p>${escapeHtml(item.note)}</p></div>` : ''}
+    ${consultationNotes(item)}
     ${canEdit ? `<div class="dialog-actions detail-actions">
       ${button('cancel-appointment', 'Cancelar cita', '', 'danger', item.id)}
       ${button('edit-appointment', 'Editar', 'edit', 'secondary', item.id)}
@@ -336,7 +493,10 @@ function changeStatus(item, status) {
   const heading = cancel ? 'Cancelar cita' : 'Completar cita'
   const content = cancel
     ? `<p class="dialog-hint">La cita de <strong>${escapeHtml(person(item.patientId).name)}</strong> seguirá visible en su historial como cancelada y el horario se liberará.</p>`
-    : '<label class="field"><span>Nota de la consulta (opcional)</span><textarea name="note" maxlength="4000" rows="5" placeholder="Resumen de la consulta" autofocus></textarea></label>'
+    : `<p class="visit-summary">${escapeHtml(person(item.patientId).name)} · ${dated(item.date)} · ${item.time}${locationLine(item)}</p>
+      ${input('Diagnóstico', 'diagnosis', '', 'maxlength="500" autofocus')}
+      ${notesField('Nota de la consulta', 'note', '', 4000)}
+      ${notesField('Plan y seguimiento', 'plan', '', 1500)}`
   openDialog(heading, form('status', item.id, `<input type="hidden" name="status" value="${status}">${content}`, heading))
 }
 
@@ -458,10 +618,13 @@ document.addEventListener('submit', async (event) => {
     }
     const id = await save({ ...values, kind, id: element.dataset.id })
     dialog.close()
-    if (kind === 'appointment' && route().page === 'agenda') chooseDay(values.date)
+    if (kind === 'appointment' && route().page === 'agenda') {
+      if (siteFilter) siteFilter = values.site
+      chooseDay(values.date)
+    }
     else refresh()
     if (kind === 'patient') {
-      if (values.forAppointment) appointmentForm(null, id)
+      if (values.forAppointment) appointmentForm(null, id, { time: values.forAppointment })
       else if (!element.dataset.id) go('#pacientes/' + encodeURIComponent(id))
       showToast('Ficha guardada')
     }
@@ -481,6 +644,14 @@ document.addEventListener('click', async (event) => {
   const { action, id } = target.dataset
   const item = id ? data.appointments.find((entry) => entry.id === id) : null
   switch (action) {
+    case 'view':
+      agendaView = id
+      refresh()
+      shell.querySelector('.view-switch [aria-pressed="true"]').focus({ preventScroll: true })
+      break
+    case 'slot':
+      appointmentForm(null, '', { time: id, duration: Number(target.dataset.length) < 30 ? 15 : 30 })
+      break
     case 'new-appointment': appointmentForm(null, id); break
     case 'appointment': appointmentDetail(item); break
     case 'edit-appointment': if (item) appointmentForm(item); break
@@ -488,7 +659,7 @@ document.addEventListener('click', async (event) => {
     case 'complete-appointment': if (item) changeStatus(item, 'completed'); break
     case 'new-patient': patientForm(); break
     case 'edit-patient': patientForm(person(id)); break
-    case 'patient-for-appointment': patientForm(null, true); break
+    case 'patient-for-appointment': patientForm(null, true, id); break
     case 'open-profile':
     case 'close': dialog.close(); break
     case 'today': chooseDay(M.today()); break
@@ -542,6 +713,13 @@ document.addEventListener('click', async (event) => {
 })
 
 document.addEventListener('change', (event) => {
+  if (event.target.id === 'site-filter') {
+    siteFilter = event.target.value
+    filter = 'all'
+    refresh()
+    shell.querySelector('#site-filter').focus({ preventScroll: true })
+    return
+  }
   if (event.target.id !== 'compact-filter') return
   filter = event.target.value
   refresh()

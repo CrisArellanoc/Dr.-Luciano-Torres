@@ -7,6 +7,14 @@
     cancelled: 'Cancelada',
   }
   const durations = [15, 30, 45, 60, 90, 120]
+  const sites = {
+    purisima: 'Secretaría de Salud de Guanajuato · Purísima del Rincón, Gto.',
+    consultorio: 'Consultorio San Francisco del Rincón',
+    medimac: 'Medimac Guanajuato',
+    aranda: 'Hospital Aranda de la Parra · Puerto Interior',
+  }
+  const sexes = ['Femenino', 'Masculino', 'Intersexual', 'Otro']
+  const hands = ['Derecha', 'Izquierda', 'Ambas']
   const emptyState = () => ({ patients: [], appointments: [] })
   const calendarDate = (iso) => new Date(iso + 'T12:00:00Z')
   const dateKey = (date) => date.toISOString().slice(0, 10)
@@ -28,6 +36,17 @@
 
   class ValidationError extends Error {}
 
+  function validDate(value) {
+    return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(calendarDate(value).valueOf()) && dateKey(calendarDate(value)) === value
+  }
+
+  function age(birth, date = today()) {
+    if (!birth || !validDate(birth) || birth > date) return ''
+    const years = Number(date.slice(0, 4)) - Number(birth.slice(0, 4)) - Number(date.slice(5) < birth.slice(5))
+    if (years) return years === 1 ? '1 año' : years + ' años'
+    return 'Menor de 1 año'
+  }
+
   function field(value, label, maximum, required = false) {
     if (typeof value !== 'string' || value.trim().length > maximum || (required && !value.trim())) {
       throw new ValidationError('Revisa el campo «' + label + '».')
@@ -40,13 +59,28 @@
     if (command.kind === 'patient') {
       const existing = state.patients.find((patient) => patient.id === command.id)
       if (command.id && !existing) throw new ValidationError('El paciente ya no está disponible.')
+      const optional = (key, label, length) => field(command[key] ?? existing?.[key] ?? '', label, length)
       const patient = {
         id: existing?.id ?? id,
         name: field(command.name, 'Nombre completo', 120, true),
         phone: field(command.phone, 'Teléfono', 40),
         email: field(command.email, 'Correo', 160),
-        background: field(command.background, 'Antecedentes', 4000),
+        birth: optional('birth', 'Fecha de nacimiento', 10),
+        sex: optional('sex', 'Sexo', 30),
+        hand: optional('hand', 'Mano dominante', 20),
+        occupation: optional('occupation', 'Ocupación', 120),
+        health: optional('health', 'Estado de salud', 1500),
+        allergies: optional('allergies', 'Alergias', 1000),
+        medication: optional('medication', 'Medicamentos actuales', 1500),
+        background: optional('background', 'Antecedentes', 4000),
       }
+      if (patient.birth && (!validDate(patient.birth) || patient.birth > today(now) || patient.birth < '1900-01-01')) {
+        throw new ValidationError('Revisa la fecha de nacimiento. Debe ser una fecha válida hasta hoy.')
+      }
+      if (patient.sex && !sexes.includes(patient.sex)) throw new ValidationError('Revisa el sexo registrado.')
+      if (patient.hand && !hands.includes(patient.hand)) throw new ValidationError('Revisa la mano dominante.')
+      patient.healthDate = patient.health ? today(now) : ''
+      if (existing && patient.health === existing.health) patient.healthDate = existing.healthDate
       if (patient.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(patient.email)) {
         throw new ValidationError('Escribe un correo válido.')
       }
@@ -70,7 +104,11 @@
         throw new ValidationError('Puedes completar la cita a partir de su hora de inicio.')
       }
       appointment = { ...existing, status: command.status }
-      if (command.status === 'completed') appointment.note = field(command.note, 'Nota de la consulta', 4000)
+      if (command.status === 'completed') {
+        appointment.note = field(command.note, 'Nota de la consulta', 4000)
+        appointment.diagnosis = field(command.diagnosis ?? '', 'Diagnóstico', 500)
+        appointment.plan = field(command.plan ?? '', 'Plan y seguimiento', 1500)
+      }
     } else if (command.kind === 'appointment') {
       const patientId = command.patientId
       const date = field(command.date, 'Fecha', 10, true)
@@ -79,15 +117,17 @@
       if (!state.patients.some((p) => p.id === patientId) || (existing && existing.patientId !== patientId)) {
         throw new ValidationError('Selecciona un paciente válido.')
       }
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(calendarDate(date).valueOf()) || dateKey(calendarDate(date)) !== date) {
+      if (!validDate(date)) {
         throw new ValidationError('Selecciona una fecha válida.')
       }
       if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time) || !durations.includes(duration) || minutes(time) + duration > 1440) {
         throw new ValidationError('La hora y la duración deben quedar dentro del mismo día.')
       }
       if (!['pending', 'confirmed'].includes(command.status)) throw new ValidationError('Selecciona un estado válido.')
+      const site = command.site ?? existing?.site
+      if (typeof site !== 'string' || !Object.hasOwn(sites, site)) throw new ValidationError('Selecciona la sede de la cita.')
       appointment = {
-        id: existing?.id ?? id, patientId, date, time, duration, status: command.status,
+        id: existing?.id ?? id, patientId, date, time, duration, site, status: command.status,
         reason: field(command.reason, 'Motivo', 160, true), note: '',
       }
       const start = minutes(time)
@@ -96,7 +136,7 @@
         return item.id !== appointment.id && item.date === date && item.status !== 'cancelled'
           && start < otherStart + item.duration && start + duration > otherStart
       })
-      if (conflict) throw new ValidationError('El horario coincide con otra cita. Elige otra hora.')
+      if (conflict) throw new ValidationError('El horario coincide con otra cita del médico. Elige otra hora, incluso si cambias de sede.')
     } else {
       throw new ValidationError('La operación no es válida.')
     }
@@ -108,35 +148,37 @@
 
   function demo(date = today()) {
     const patients = [
-      ['Mariana Torres', 'Consulta inicial de demostración. Prefiere contacto por correo.'],
-      ['Carlos Méndez', 'Antecedentes de demostración registrados.'],
-      ['Sofía Ramírez', 'Sin antecedentes consignados en la ficha de ejemplo.'],
-      ['Diego Navarro', ''],
-      ['Elena García', ''],
-      ['Valeria Ortiz', ''],
-    ].map(([name, background], index) => ({
+      ['Mariana Torres', '1991-05-18', 'Femenino', 'Derecha', 'Diseñadora gráfica', 'En seguimiento por dolor en la muñeca derecha. Refiere mejoría al escribir.', 'Látex', 'Ninguno referido', 'Fractura de radio derecho en 2022.'],
+      ['Carlos Méndez', '1978-11-22', 'Masculino', 'Izquierda', 'Carpintero', 'Dolor en el pulgar izquierdo.'],
+      ['Sofía Ramírez', '1986-03-14', 'Femenino', 'Derecha', 'Docente', 'En revisión por rigidez de dedos.'],
+      ['Diego Navarro', '2002-09-08', 'Masculino', 'Derecha', 'Estudiante', 'En seguimiento por lesión de mano.'],
+      ['Elena García', '1961-04-20', 'Femenino', 'Ambas', 'Jubilada', 'Pendiente de valoración inicial.'],
+      ['Valeria Ortiz', '1996-01-09', 'Femenino', 'Izquierda', 'Arquitecta', 'Molestia al sujetar objetos.'],
+    ].map(([name, birth, sex, hand, occupation, health, allergies, medication, background = ''], index) => ({
+      birth, sex, hand, occupation, health, healthDate: date, allergies, medication,
       id: 'p' + index, name, background, phone: '', email: name.split(' ')[0].toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '') + '@example.com',
     }))
     const appointments = [
-      [0, 0, '09:00', 30, 'completed', 'Consulta de seguimiento', 'Consulta de ejemplo registrada para ilustrar la vista de historial.'],
-      [1, 0, '10:00', 45, 'confirmed', 'Primera consulta'],
-      [2, 0, '11:30', 30, 'pending', 'Revisión de resultados'],
-      [3, 0, '13:00', 30, 'confirmed', 'Consulta de seguimiento'],
-      [4, 0, '16:00', 30, 'pending', 'Consulta general'],
-      [0, -14, '09:30', 30, 'completed', 'Primera consulta', 'Nota ficticia. Se programó una consulta de seguimiento.'],
-      [1, -8, '13:00', 30, 'cancelled', 'Primera consulta'],
-      [2, -5, '12:00', 30, 'completed', 'Consulta general', 'Nota ficticia de consulta.'],
-      [5, 1, '09:30', 30, 'confirmed', 'Consulta general'],
-      [0, 4, '11:30', 30, 'confirmed', 'Consulta de seguimiento'],
-      [4, 6, '10:30', 30, 'pending', 'Revisión de resultados'],
-      [3, 9, '13:00', 30, 'confirmed', 'Consulta general'],
-    ].map(([patient, days, time, duration, status, reason, note = ''], index) => ({
-      id: 'a' + index, patientId: 'p' + patient, date: addDays(date, days), time, duration, status, reason, note,
+      [0, 0, '09:00', 30, 'confirmed', 'purisima', 'Revisión de muñeca derecha'],
+      [1, 0, '10:00', 45, 'confirmed', 'purisima', 'Primera consulta'],
+      [2, 0, '11:30', 30, 'pending', 'consultorio', 'Revisión de resultados'],
+      [3, 0, '13:00', 30, 'confirmed', 'consultorio', 'Consulta de seguimiento'],
+      [4, 0, '16:00', 30, 'pending', 'medimac', 'Consulta general'],
+      [0, -14, '09:30', 30, 'completed', 'aranda', 'Primera consulta', 'Dolor al realizar movimientos repetitivos con la mano derecha.'],
+      [1, -8, '13:00', 30, 'cancelled', 'purisima', 'Primera consulta'],
+      [2, -5, '12:00', 30, 'completed', 'consultorio', 'Consulta general', 'Nota ficticia de consulta.'],
+      [5, 1, '09:30', 30, 'confirmed', 'aranda', 'Consulta general'],
+      [0, 4, '11:30', 30, 'confirmed', 'medimac', 'Consulta de seguimiento'],
+      [4, 6, '10:30', 30, 'pending', 'aranda', 'Revisión de resultados'],
+      [3, 9, '13:00', 30, 'confirmed', 'consultorio', 'Consulta general'],
+      [0, -6, '12:00', 30, 'completed', 'medimac', 'Seguimiento de muñeca', 'Refiere menor molestia durante la jornada de trabajo.'],
+    ].map(([patient, days, time, duration, status, site, reason, note = ''], index) => ({
+      id: 'a' + index, patientId: 'p' + patient, date: addDays(date, days), time, duration, status, site, reason, note,
     }))
     return { patients, appointments }
   }
 
-  const model = { states, durations, emptyState, calendarDate, dateKey, addDays, today, clock, minutes, timeAt, order, active, started, fold, ValidationError, apply, demo }
+  const model = { sites, sexes, hands, age, states, durations, emptyState, calendarDate, dateKey, addDays, today, clock, minutes, timeAt, order, active, started, fold, ValidationError, apply, demo }
   if (typeof module === 'object' && module.exports) module.exports = model
   else globalThis.Clinic = model
 })()

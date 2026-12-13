@@ -105,7 +105,7 @@ async function parseBody(req) {
   let size = 0
   for await (const chunk of req) {
     size += chunk.length
-    if (size > 32 * 1024) throw new HttpError(413, 'La información es demasiado extensa.')
+    if (size > 96 * 1024) throw new HttpError(413, 'La información es demasiado extensa.')
     chunks.push(chunk)
   }
   try {

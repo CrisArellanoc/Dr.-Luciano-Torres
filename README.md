@@ -2,8 +2,8 @@
 
 Aplicación en español para un médico. Retoma del panel de Liz Care la agenda y el expediente cronológico.
 
-- **Agenda.** Selección de fechas, filtro por estado y consulta de la próxima cita. Permite agendar, confirmar, reprogramar, cancelar y completar consultas. Comprueba que los horarios no se superpongan.
-- **Pacientes.** Registro, búsqueda, ficha de contacto y antecedentes. El expediente reúne las próximas citas y el historial, con las notas registradas al completar una consulta.
+- **Agenda.** Alterna entre la lista diaria y la vista por hora. Elige la sede al crear o editar una cita. Los filtros por sede y estado conservan los horarios ocupados en las demás ubicaciones. La vista por hora parte de las 08:00 a las 19:00 y se amplía para incluir citas fuera de ese intervalo. Selecciona un espacio libre para agendar. La sincronización con Google Calendar queda pendiente.
+- **Pacientes.** El expediente muestra la edad calculada, sexo, mano dominante, ocupación, estado de salud, alergias, medicamentos y antecedentes. En «Editar ficha» puedes completar o actualizar los datos. Al completar una cita puedes registrar diagnóstico, notas y plan de seguimiento. Los datos faltantes de registros anteriores se identifican como pendientes de registro.
 
 ## Abrir la demostración
 
